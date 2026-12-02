@@ -15,6 +15,7 @@
 
   const btnViewCmd = document.getElementById('view-commander');
   const btnViewStw = document.getElementById('view-steward');
+  const btnSound = document.getElementById('btn-sound');
   const btnLobby = document.getElementById('btn-lobby');
   const btnPause = document.getElementById('btn-pause');
   const btnSave = document.getElementById('btn-save');
@@ -48,9 +49,15 @@
   const barCommander = document.getElementById('bar-commander');
   const barSteward = document.getElementById('bar-steward');
 
-  // Commandant
+  // Commandant (Fiche Portrait Warcraft / Broken Arrow)
   const elRoster = document.getElementById('roster-list');
+  const elPortraitCanvas = document.getElementById('unit-portrait');
+  const portraitCtx = elPortraitCanvas.getContext('2d');
+  const elPortraitHpText = document.getElementById('portrait-hp-text');
+  const elPortraitHpFill = document.getElementById('portrait-hp-fill');
   const elSelectionInfo = document.getElementById('selection-info');
+  const elUnitStatsRow = document.getElementById('unit-stats-row');
+  const elUnitPassivesList = document.getElementById('unit-passives-list');
   const elCmdQueueInfo = document.getElementById('commander-queue-info');
   const btnPing = document.getElementById('btn-ping');
   const stanceButtons = Array.from(document.querySelectorAll('.stance-btn'));
@@ -76,6 +83,7 @@
   let lastMouseWorld = null;
 
   let lastRosterSig = '';
+  let lastPassivesSig = '';
   let lastTrainSig = '';
   let lastUpgradeSig = '';
   let lastFusionSig = '';
@@ -142,9 +150,24 @@
     return window.GameEngine.state.regiments.filter((r) => r.alive && r.team === 'ally' && r.selected);
   }
 
+  function drawUnitPortrait(reg) {
+    portraitCtx.imageSmoothingEnabled = false;
+    portraitCtx.clearRect(0, 0, 56, 56);
+    if (!reg) return;
+    const sprite = window.Sprites.cache.units[reg.def.sprite];
+    if (!sprite) return;
+    const scale = Math.min(3.5, Math.floor(46 / Math.max(sprite.width, sprite.height)));
+    const dw = Math.round(sprite.width * scale);
+    const dh = Math.round(sprite.height * scale);
+    const dx = Math.round((56 - dw) / 2);
+    const dy = Math.round((56 - dh) / 2);
+    portraitCtx.drawImage(sprite, dx, dy, dw, dh);
+  }
+
   function applyStanceToSelected(stanceId) {
     const sel = getSelectedAllies();
     if (sel.length === 0) return;
+    if (window.SoundFX) window.SoundFX.playOrder(stanceId);
     dispatchCommand({
       type: 'stance',
       regIds: sel.map((r) => r.id),
@@ -157,6 +180,7 @@
     for (const r of window.GameEngine.state.regiments) {
       r.selected = r.id === reg.id;
     }
+    if (window.SoundFX) window.SoundFX.playUnitSelect(reg.typeId);
     if (centerCamera) {
       window.Renderer.camera.x = reg.x;
       window.Renderer.camera.y = reg.y;
@@ -298,24 +322,99 @@
 
       const selected = getSelectedAllies();
       if (selected.length === 0) {
-        elSelectionInfo.innerHTML = 'Sélectionnez un ou plusieurs régiments (clic gauche, cadre ou liste).';
+        drawUnitPortrait(null);
+        elPortraitHpText.textContent = '—';
+        elPortraitHpFill.style.width = '0%';
+        elSelectionInfo.innerHTML = 'Sélectionnez une unité (clic gauche, cadre ou liste) pour voir son skin, ses PV et ses passifs.';
+        elUnitStatsRow.innerHTML = '';
         stanceButtons.forEach((b) => {
           b.disabled = true;
           b.classList.remove('active');
         });
       } else {
+        const lead = selected[0];
+        const st = E.getRegimentStats(lead);
+        const pct = Math.round((st.totalHp / st.maxHp) * 100);
+        const pMods = E.getUnitPassiveMods(lead.typeId);
+        const elev = window.GameMap.getElevationWorld(lead.x, lead.y);
+        const effDmg = Math.round(lead.def.damage * (1 + state.upgrades.weapons * 0.15) * pMods.damageMult);
+        const effArmor = Math.min(82, Math.round((lead.def.armor + state.upgrades.armor * 0.08 + pMods.armorBonus + STANCES[lead.stance].armorBonus) * 100));
+        const effSpeed = Math.round(lead.def.speed * pMods.speedMult * STANCES[lead.stance].speedMult);
+        const effRange = Math.round(lead.def.range * pMods.rangeMult * (elev > 0 ? 1 + elev * 0.22 : 1));
+        const effVis = Math.round((lead.def.vision || 9) + pMods.visionBonus + elev * 3.5);
+
+        drawUnitPortrait(lead);
+        elPortraitHpText.textContent = `${Math.round(st.totalHp)} / ${Math.round(st.maxHp)} PV`;
+        elPortraitHpFill.style.width = `${pct}%`;
+        elPortraitHpFill.classList.toggle('low', pct < 35);
+
         if (selected.length === 1) {
-          const r = selected[0];
-          const st = E.getRegimentStats(r);
-          elSelectionInfo.innerHTML = `<b>${r.def.name}</b> (${st.aliveCount}/${st.maxCount}) — ${r.def.roleText}`;
+          elSelectionInfo.innerHTML = `<b>${lead.def.name}</b> (${st.aliveCount}/${st.maxCount} soldat${st.maxCount > 1 ? 's' : ''}) — ${lead.def.roleText}`;
         } else {
-          elSelectionInfo.innerHTML = `<b>${selected.length} régiments sélectionnés</b> — Clic droit pour les déplacer ensemble.`;
+          elSelectionInfo.innerHTML = `<b>${selected.length} régiments sélectionnés</b> (Chef : ${lead.def.name}) — Clic droit pour les déplacer.`;
         }
-        const sameStance = selected.every((r) => r.stance === selected[0].stance) ? selected[0].stance : null;
+
+        elUnitStatsRow.innerHTML = `
+          <span class="stat-chip">⚔️ ${effDmg}</span>
+          <span class="stat-chip">🛡️ ${effArmor}%</span>
+          <span class="stat-chip">👟 ${effSpeed}</span>
+          <span class="stat-chip">🎯 ${effRange}</span>
+          <span class="stat-chip">👁️ ${effVis}</span>
+          ${elev > 0 ? `<span class="stat-chip high">▲ Hauteur +${elev}</span>` : ''}
+        `;
+
+        const sameStance = selected.every((r) => r.stance === lead.stance) ? lead.stance : null;
         stanceButtons.forEach((b) => {
           b.disabled = false;
           b.classList.toggle('active', b.dataset.stance === sameStance);
         });
+      }
+
+      // Panneau Passifs d'Unité (liés au type de l'unité sélectionnée)
+      const leadType = selected.length > 0 ? selected[0].typeId : '';
+      const passivesList = leadType ? window.UnitDefs.UNIT_PASSIVES[leadType] || [] : [];
+      const passSig =
+        `${leadType}:${Math.floor(state.gold / 5)}:` +
+        passivesList
+          .map((p) => {
+            const unl = state.unlockedPassives[p.id] ? 'U' : '';
+            const res = state.researchingPassives.find((r) => r.passiveId === p.id);
+            return `${p.id}:${unl}:${res ? Math.ceil(res.remaining) : ''}`;
+          })
+          .join('|');
+
+      if (force || passSig !== lastPassivesSig) {
+        lastPassivesSig = passSig;
+        elUnitPassivesList.innerHTML = '';
+        if (passivesList.length === 0) {
+          elUnitPassivesList.innerHTML = '<div class="row-sub" style="padding:4px 2px;">Sélectionnez un régiment pour rechercher ses améliorations passives.</div>';
+        } else {
+          for (const p of passivesList) {
+            const isUnlocked = !!state.unlockedPassives[p.id];
+            const resItem = state.researchingPassives.find((r) => r.passiveId === p.id);
+            const btn = document.createElement('button');
+            btn.className = `passive-btn${isUnlocked ? ' unlocked' : resItem ? ' researching' : ''}`;
+            btn.disabled = isUnlocked || !!resItem || state.gold < p.cost;
+            btn.title = p.desc;
+            const tagText = isUnlocked
+              ? '✅ Actif'
+              : resItem
+                ? `⏳ ${Math.ceil(resItem.remaining)}s`
+                : `🪙 ${p.cost} • ⏱ ${p.researchTime}s`;
+            btn.innerHTML = `
+              <div>
+                <div class="row-main">${p.icon} ${p.name}</div>
+                <div class="row-sub">${p.desc}</div>
+              </div>
+              <span class="passive-tag">${tagText}</span>
+            `;
+            btn.addEventListener('click', () => {
+              dispatchCommand({ type: 'researchPassive', passiveId: p.id });
+              refreshHUD(true);
+            });
+            elUnitPassivesList.appendChild(btn);
+          }
+        }
       }
 
       if (state.trainingQueue.length > 0) {
@@ -602,10 +701,12 @@
         }
 
         if (clickedEnemy) {
+          if (window.SoundFX) window.SoundFX.playOrder('attack');
           for (const reg of selected) {
             dispatchCommand({ type: 'target', regId: reg.id, targetId: clickedEnemy.id });
           }
         } else {
+          if (window.SoundFX) window.SoundFX.playOrder('move');
           const count = selected.length;
           selected.forEach((reg, idx) => {
             const angle = (idx / Math.max(1, count)) * Math.PI * 2;
@@ -685,15 +786,21 @@
             best = r;
           }
         }
-        if (best) best.selected = true;
+        if (best) {
+          best.selected = true;
+          if (window.SoundFX) window.SoundFX.playUnitSelect(best.typeId);
+        }
       } else {
         const p1 = window.Renderer.screenToWorld(canvas, Math.min(dragBox.x1, dragBox.x2), Math.min(dragBox.y1, dragBox.y2));
         const p2 = window.Renderer.screenToWorld(canvas, Math.max(dragBox.x1, dragBox.x2), Math.max(dragBox.y1, dragBox.y2));
+        let firstSelected = null;
         for (const r of allies) {
           if (r.x >= p1.x && r.x <= p2.x && r.y >= p1.y && r.y <= p2.y) {
             r.selected = true;
+            if (!firstSelected) firstSelected = r;
           }
         }
+        if (firstSelected && window.SoundFX) window.SoundFX.playUnitSelect(firstSelected.typeId);
       }
 
       dragBox = null;
@@ -739,6 +846,10 @@
   });
 
   // --- BOUTONS HUD ---
+  btnSound.addEventListener('click', () => {
+    const muted = window.SoundFX.toggleMute();
+    btnSound.textContent = muted ? '🔇' : '🔊';
+  });
   btnViewCmd.addEventListener('click', () => setActiveViewRole('commander'));
   btnViewStw.addEventListener('click', () => setActiveViewRole('steward'));
   btnPing.addEventListener('click', () => setCursorTool('ping', 18));

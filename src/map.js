@@ -309,7 +309,10 @@ window.GameMap = (function () {
       const ty = Math.max(0, Math.min(HEIGHT - 1, Math.floor(reg.y / TILE)));
       const elev = elevation[ty][tx];
       const baseVision = reg.def.vision || 9;
-      const effectiveRadius = baseVision + elev * 3.5; // +3.5 tuiles par niveau de colline !
+      const passiveVision = window.GameEngine && window.GameEngine.getUnitPassiveMods
+        ? window.GameEngine.getUnitPassiveMods(reg.typeId).visionBonus
+        : 0;
+      const effectiveRadius = baseVision + passiveVision + elev * 3.5; // +3.5 tuiles par niveau de colline !
       revealCircleWithLOS(tx, ty, effectiveRadius, elev);
     }
 

@@ -47,6 +47,7 @@
 
       <div class="top-controls">
         <span id="net-pill" class="net-pill solo" title="État de la connexion">💻 Solo</span>
+        <button id="btn-sound" class="hud-btn" title="Activer / Couper le son">🔊</button>
         <button id="btn-lobby" class="hud-btn" title="Ouvrir le Lobby Coop / Multijoueur">🌐 Multi</button>
         <button id="btn-pause" class="hud-btn" title="Pause (Espace)">⏸ Pause</button>
         <button id="btn-save" class="hud-btn" title="Sauvegarder la partie">💾 Sauver</button>
@@ -131,17 +132,27 @@
       </div>
     </main>
 
-    <!-- BARRE INFÉRIEURE : VUE COMMANDANT -->
+    <!-- BARRE INFÉRIEURE : VUE COMMANDANT (Style Warcraft / Broken Arrow) -->
     <footer id="bar-commander" class="bottom-bar commander-grid">
       <section class="panel">
-        <div class="panel-title">⚔️ Vos Régiments &amp; Héros (Front)</div>
+        <div class="panel-title">⚔️ Vos Régiments &amp; Héros</div>
         <div id="roster-list" class="roster-list"></div>
       </section>
 
-      <section class="panel">
-        <div class="panel-title">Ordres &amp; Posture Tactique</div>
-        <div id="selection-info" class="selection-info">
-          Sélectionnez un ou plusieurs régiments (clic gauche ou cadre).
+      <!-- Fiche Portrait & Stats en temps réel + Postures -->
+      <section class="panel inspector-panel">
+        <div class="inspector-top">
+          <div class="portrait-frame">
+            <canvas id="unit-portrait" width="56" height="56"></canvas>
+            <div id="portrait-hp-text" class="portrait-hp-text">—</div>
+            <div class="hp-track"><div id="portrait-hp-fill" class="hp-fill" style="width:0%"></div></div>
+          </div>
+          <div class="inspector-details">
+            <div id="selection-info" class="selection-info">
+              Sélectionnez une unité pour voir son skin, ses PV et ses passifs.
+            </div>
+            <div id="unit-stats-row" class="unit-stats-row"></div>
+          </div>
         </div>
         <div class="stance-row">
           <button id="stance-attack" class="stance-btn attack" data-stance="attack" title="Chasse et engage l'ennemi (+15% dégâts) [Touche 1]">
@@ -162,10 +173,14 @@
         </div>
       </section>
 
+      <!-- Passifs de l'unité sélectionnée & Liaison Intendant -->
       <section class="panel">
-        <div class="panel-title">📡 Liaison Intendant</div>
-        <button id="btn-ping" class="hud-btn accent" style="margin-bottom:8px;">📍 Poser un Ping sur la carte</button>
-        <div id="commander-queue-info" class="mini-status">Aucun renfort en formation.</div>
+        <div class="panel-header-row">
+          <span class="panel-title">🔬 Passifs d'Unité</span>
+          <button id="btn-ping" class="mini-btn" title="Poser un Ping tactique (Alt+Clic)">📍 Ping</button>
+        </div>
+        <div id="unit-passives-list" class="compact-list"></div>
+        <div id="commander-queue-info" class="mini-status" style="margin-top:auto;">Aucun renfort en formation.</div>
       </section>
     </footer>
 
@@ -202,6 +217,7 @@
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <!-- Scripts chargés dans l'ordre -->
   <script src="src/palette.js"></script>
+  <script src="src/audio.js"></script>
   <script src="src/sprites.js"></script>
   <script src="src/units.js"></script>
   <script src="src/map.js"></script>

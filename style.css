@@ -315,7 +315,7 @@ html, body {
 
 /* Barres inférieures */
 .bottom-bar {
-  height: 162px;
+  height: 172px;
   background: linear-gradient(180deg, #1d202a 0%, #15171f 100%);
   border-top: 2px solid var(--panel-border);
   display: grid;
@@ -325,7 +325,7 @@ html, body {
 }
 
 .commander-grid {
-  grid-template-columns: 1.45fr 1.15fr 0.75fr;
+  grid-template-columns: 1.2fr 1.4fr 1.0fr;
 }
 
 .steward-grid {
@@ -652,4 +652,118 @@ html, body {
   display: flex;
   justify-content: center;
 }
+
+/* Fiche Portrait style Warcraft / Broken Arrow */
+.inspector-top {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+  margin-bottom: 6px;
+}
+
+.portrait-frame {
+  width: 74px;
+  background: radial-gradient(circle at 50% 35%, #2f3852 0%, #151822 100%);
+  border: 2px solid var(--gold);
+  border-radius: 7px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+#unit-portrait {
+  width: 56px;
+  height: 56px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.portrait-hp-text {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #a7f3d0;
+  margin: 2px 0;
+  white-space: nowrap;
+}
+
+.inspector-details {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.unit-stats-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.stat-chip {
+  background: #141720;
+  border: 1px solid #353c52;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #dce3f5;
+}
+
+.stat-chip.high {
+  border-color: var(--gold);
+  color: #fde68a;
+}
+
+.passive-btn {
+  background: #171a26;
+  border: 1px solid #3c4663;
+  border-radius: 5px;
+  padding: 5px 8px;
+  color: var(--text-main);
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  position: relative;
+  overflow: hidden;
+}
+
+.passive-btn:hover:not(:disabled) {
+  border-color: var(--gold);
+  background: #23283a;
+}
+
+.passive-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.passive-btn.unlocked {
+  border-color: #3ba56c;
+  background: #142820;
+  opacity: 1;
+}
+
+.passive-btn.researching {
+  border-color: var(--arcane);
+  background: #221c38;
+  opacity: 1;
+}
+
+.passive-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--gold);
+  white-space: nowrap;
+}
+
+.passive-btn.unlocked .passive-tag { color: #86efac; }
+.passive-btn.researching .passive-tag { color: #c4b5fd; }
+
 

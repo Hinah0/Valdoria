@@ -5,7 +5,7 @@
 // - Soutiens en direct sur le champ de bataille (Volée de flèches, Souffle de Dragon, Cor de ralliement)
 // - Pings tactiques & Sauvegarde / Chargement localStorage
 window.GameEngine = (function () {
-  const { TYPES, FUSION_RECIPES, UPGRADES, SUPPORTS, STANCES, getFormationOffsets } = window.UnitDefs;
+  const { TYPES, UNIT_PASSIVES, getPassiveById, FUSION_RECIPES, UPGRADES, SUPPORTS, STANCES, getFormationOffsets } = window.UnitDefs;
   const SAVE_KEY = 'valdoria_coop_save_v2';
 
   const ROUNDS = [
@@ -59,6 +59,8 @@ window.GameEngine = (function () {
       weapons: 0,
       armor: 0,
     },
+    unlockedPassives: {},
+    researchingPassives: [], // [{ passiveId, remaining, duration }]
     trainingQueue: [], // [{ typeId, remaining, duration }]
     rallyPoint: { x: 17 * 16, y: 12.5 * 16 },
     supportCooldowns: {
@@ -93,10 +95,62 @@ window.GameEngine = (function () {
     return def.baseCost + lvl * def.costStep;
   }
 
+  function getUnitPassiveMods(typeId) {
+    const mods = {
+      hpMult: 1,
+      damageMult: 1,
+      armorBonus: 0,
+      speedMult: 1,
+      rangeMult: 1,
+      cooldownMult: 1,
+      splashMult: 1,
+      visionBonus: 0,
+      regenPerSec: 0,
+      fireMult: 1,
+    };
+    const list = UNIT_PASSIVES[typeId];
+    if (!list) return mods;
+    for (const p of list) {
+      if (!state.unlockedPassives[p.id]) continue;
+      const e = p.effects || {};
+      if (e.hpMult) mods.hpMult *= e.hpMult;
+      if (e.damageMult) mods.damageMult *= e.damageMult;
+      if (e.armorBonus) mods.armorBonus += e.armorBonus;
+      if (e.speedMult) mods.speedMult *= e.speedMult;
+      if (e.rangeMult) mods.rangeMult *= e.rangeMult;
+      if (e.cooldownMult) mods.cooldownMult *= e.cooldownMult;
+      if (e.splashMult) mods.splashMult *= e.splashMult;
+      if (e.visionBonus) mods.visionBonus += e.visionBonus;
+      if (e.regenPerSec) mods.regenPerSec += e.regenPerSec;
+      if (e.fireMult) mods.fireMult *= e.fireMult;
+    }
+    return mods;
+  }
+
+  function startPassiveResearch(passiveId) {
+    const p = getPassiveById(passiveId);
+    if (!p) return false;
+    if (state.unlockedPassives[passiveId]) return false;
+    if (state.researchingPassives.some((r) => r.passiveId === passiveId)) return false;
+    if (state.gold < p.cost) return false;
+
+    state.gold -= p.cost;
+    state.researchingPassives.push({
+      passiveId,
+      remaining: p.researchTime,
+      duration: p.researchTime,
+    });
+    if (window.SoundFX) window.SoundFX.playResearchStart();
+    showBanner(`🔬 Recherche lancée : ${p.name} (${p.researchTime}s)`, 2.4);
+    return true;
+  }
+
   function createRegiment(typeId, x, y, stance = 'defend') {
     const def = TYPES[typeId];
     const id = nextRegimentId++;
     const offsets = getFormationOffsets(def.count, STANCES[stance].formationSpacing);
+    const pMods = def.team === 'ally' ? getUnitPassiveMods(typeId) : { hpMult: 1 };
+    const unitMaxHp = Math.round(def.hp * pMods.hpMult);
     const soldiers = [];
 
     for (let i = 0; i < def.count; i++) {
@@ -105,8 +159,8 @@ window.GameEngine = (function () {
         regimentId: id,
         x: x + offsets[i].dx,
         y: y + offsets[i].dy,
-        hp: def.hp,
-        maxHp: def.hp,
+        hp: unitMaxHp,
+        maxHp: unitMaxHp,
         alive: true,
         cooldown: Math.random() * 0.4,
         facing: def.team === 'ally' ? 1 : -1,
@@ -154,6 +208,8 @@ window.GameEngine = (function () {
     state.gold = 160;
     state.supply = 65;
     state.upgrades = { economy: 0, weapons: 0, armor: 0 };
+    state.unlockedPassives = {};
+    state.researchingPassives = [];
     state.trainingQueue = [];
     state.supportCooldowns = { arrow_volley: 0, dragon_breath: 0, rally_horn: 0 };
     state.outcome = null;
@@ -399,6 +455,8 @@ window.GameEngine = (function () {
     state.supply -= def.supplyCost;
     state.supportCooldowns[supportId] = def.cooldown;
 
+    if (window.SoundFX) window.SoundFX.playSupport(supportId);
+
     if (supportId === 'arrow_volley') {
       state.activeStrikes.push({
         type: 'arrow_volley',
@@ -457,14 +515,15 @@ window.GameEngine = (function () {
   function getRegimentStats(reg) {
     let aliveCount = 0;
     let totalHp = 0;
-    let maxHp = reg.soldiers.length * reg.def.hp;
+    let maxHp = 0;
     for (const s of reg.soldiers) {
+      maxHp += s.maxHp || reg.def.hp;
       if (s.alive) {
         aliveCount++;
         totalHp += s.hp;
       }
     }
-    return { aliveCount, maxCount: reg.soldiers.length, totalHp, maxHp };
+    return { aliveCount, maxCount: reg.soldiers.length, totalHp, maxHp: Math.max(1, maxHp) };
   }
 
   function findNearestEnemySoldier(x, y, myTeam, maxDist) {
@@ -490,7 +549,8 @@ window.GameEngine = (function () {
     if (!targetSoldier.alive) return;
     const stance = STANCES[targetReg.stance];
     const forgeArmor = targetReg.team === 'ally' ? state.upgrades.armor * 0.08 : 0;
-    const totalArmor = Math.min(0.8, targetReg.def.armor + stance.armorBonus + forgeArmor);
+    const passiveArmor = targetReg.team === 'ally' ? getUnitPassiveMods(targetReg.typeId).armorBonus : 0;
+    const totalArmor = Math.min(0.82, targetReg.def.armor + stance.armorBonus + forgeArmor + passiveArmor);
     const dmg = Math.max(1, rawDamage * (1 - totalArmor));
     targetSoldier.hp -= dmg;
     targetSoldier.hitFlash = 0.14;
@@ -545,6 +605,8 @@ window.GameEngine = (function () {
         gold: state.gold,
         supply: state.supply,
         upgrades: { ...state.upgrades },
+        unlockedPassives: { ...state.unlockedPassives },
+        researchingPassives: state.researchingPassives.map((r) => ({ ...r })),
         rallyPoint: { ...state.rallyPoint },
         trainingQueue: state.trainingQueue.map((q) => ({ ...q })),
         supportCooldowns: { ...state.supportCooldowns },
@@ -607,7 +669,9 @@ window.GameEngine = (function () {
       state.gold = data.gold ?? 150;
       state.supply = data.supply ?? 50;
       state.upgrades = { economy: 0, weapons: 0, armor: 0, ...(data.upgrades || {}) };
-      state.rallyPoint = data.rallyPoint || { x: 17 * 16, y: 12.5 * 16 };
+      state.unlockedPassives = { ...(data.unlockedPassives || {}) };
+      state.researchingPassives = data.researchingPassives || [];
+      state.rallyPoint = data.rallyPoint || { x: 24 * 16, y: 21 * 16 };
       state.trainingQueue = data.trainingQueue || [];
       state.supportCooldowns = { arrow_volley: 0, dragon_breath: 0, rally_horn: 0, ...(data.supportCooldowns || {}) };
 
@@ -648,6 +712,33 @@ window.GameEngine = (function () {
     for (const k of Object.keys(state.supportCooldowns)) {
       if (state.supportCooldowns[k] > 0) {
         state.supportCooldowns[k] = Math.max(0, state.supportCooldowns[k] - dt);
+      }
+    }
+
+    // 1b. Avancement des recherches passives par unité
+    for (let i = state.researchingPassives.length - 1; i >= 0; i--) {
+      const r = state.researchingPassives[i];
+      r.remaining -= dt;
+      if (r.remaining <= 0) {
+        state.researchingPassives.splice(i, 1);
+        state.unlockedPassives[r.passiveId] = true;
+        const pDef = getPassiveById(r.passiveId);
+        if (pDef) {
+          // Si le passif augmente les PV max, applique immédiatement aux soldats existants
+          if (pDef.effects && pDef.effects.hpMult) {
+            for (const reg of state.regiments) {
+              if (!reg.alive || reg.team !== 'ally' || reg.typeId !== pDef.unitType) continue;
+              const mult = pDef.effects.hpMult;
+              for (const s of reg.soldiers) {
+                const oldMax = s.maxHp;
+                s.maxHp = Math.round(oldMax * mult);
+                if (s.alive) s.hp += s.maxHp - oldMax;
+              }
+            }
+          }
+          if (window.SoundFX) window.SoundFX.playResearchDone();
+          showBanner(`✅ Passif débloqué : ${pDef.icon} ${pDef.name} !`, 3.0);
+        }
       }
     }
 
@@ -743,10 +834,22 @@ window.GameEngine = (function () {
       }
 
       const stance = STANCES[reg.stance];
+      const pMods = reg.team === 'ally' ? getUnitPassiveMods(reg.typeId) : {
+        damageMult: 1, speedMult: 1, rangeMult: 1, cooldownMult: 1, splashMult: 1, regenPerSec: 0, fireMult: 1,
+      };
       const buffSpeed = reg.rallyBuffTimer > 0 ? 1.15 : 1.0;
       const buffDmg = reg.rallyBuffTimer > 0 ? 1.25 : 1.0;
       const forgeDmg = reg.team === 'ally' ? 1 + state.upgrades.weapons * 0.15 : 1.0;
-      const regSpeed = reg.def.speed * stance.speedMult * buffSpeed;
+      const regSpeed = reg.def.speed * stance.speedMult * buffSpeed * pMods.speedMult;
+
+      // Régénération passive (ex: Égide Runique, Serment Royal)
+      if (pMods.regenPerSec > 0) {
+        for (const s of reg.soldiers) {
+          if (s.alive && s.hp < s.maxHp) {
+            s.hp = Math.min(s.maxHp, s.hp + pMods.regenPerSec * dt);
+          }
+        }
+      }
 
       if (reg.targetRegimentId && reg.stance === 'attack') {
         const targetReg = state.regiments.find((r) => r.id === reg.targetRegimentId && r.alive);
@@ -850,17 +953,17 @@ window.GameEngine = (function () {
           s.walkPhase += dt * 10;
         }
 
-        // Bonus topographique : portée & dégâts augmentés en hauteur !
+        // Bonus topographique + passifs d'unité : portée, dégâts & cadence !
         const myElev = window.GameMap.getElevationWorld(s.x, s.y);
         const targetElev = targetInfo ? window.GameMap.getElevationWorld(targetInfo.soldier.x, targetInfo.soldier.y) : myElev;
         const elevDiff = myElev - targetElev;
-        const effectiveRange = reg.def.range * (elevDiff > 0 ? 1 + elevDiff * 0.22 : 1);
+        const effectiveRange = reg.def.range * pMods.rangeMult * (elevDiff > 0 ? 1 + elevDiff * 0.22 : 1);
         const elevDmgMult = elevDiff > 0 ? 1 + elevDiff * 0.15 : elevDiff < 0 ? 0.9 : 1.0;
 
         if (targetInfo && reg.stance !== 'retreat' && targetInfo.dist <= effectiveRange + 3 && s.cooldown <= 0) {
-          s.cooldown = reg.def.attackCooldown * (0.9 + Math.random() * 0.2);
+          s.cooldown = reg.def.attackCooldown * pMods.cooldownMult * (0.9 + Math.random() * 0.2);
           s.facing = targetInfo.soldier.x >= s.x ? 1 : -1;
-          const dmg = reg.def.damage * stance.damageMult * buffDmg * forgeDmg * elevDmgMult;
+          const dmg = reg.def.damage * stance.damageMult * buffDmg * forgeDmg * elevDmgMult * pMods.damageMult;
 
           if (reg.def.projectile) {
             state.projectiles.push({
@@ -875,15 +978,16 @@ window.GameEngine = (function () {
               targetReg: targetInfo.regiment,
               team: reg.team,
               damage: dmg,
-              splash: reg.def.splash || 0,
+              splash: (reg.def.splash || 0) * pMods.splashMult,
               leavesFire: !!reg.def.leavesFire,
+              fireMult: pMods.fireMult,
               progress: 0,
               duration: Math.max(0.25, targetInfo.dist / (reg.def.projectile === 'fireball' ? 115 : 145)),
             });
           } else {
             if (reg.def.splash > 0) {
               const col = reg.typeId === 'runic_knight' ? '#67e8f9' : '#f97316';
-              applySplashDamage(targetInfo.soldier.x, targetInfo.soldier.y, reg.def.splash, dmg, reg.team, col);
+              applySplashDamage(targetInfo.soldier.x, targetInfo.soldier.y, reg.def.splash * pMods.splashMult, dmg, reg.team, col);
             } else {
               applyDamage(targetInfo.soldier, targetInfo.regiment, dmg);
               state.effects.push({
@@ -912,13 +1016,14 @@ window.GameEngine = (function () {
           applyDamage(p.targetSoldier, p.targetReg, p.damage);
         }
         if (p.leavesFire) {
+          const fm = p.fireMult || 1;
           state.fireZones.push({
             x: p.targetX,
             y: p.targetY,
             radius: 15,
             team: p.team,
-            dps: 9,
-            timer: 3.5,
+            dps: 9 * fm,
+            timer: 3.5 * fm,
             tick: 0,
           });
         }
@@ -1029,6 +1134,9 @@ window.GameEngine = (function () {
       case 'buyUpgrade':
         buyUpgrade(cmd.upgId);
         break;
+      case 'researchPassive':
+        startPassiveResearch(cmd.passiveId);
+        break;
       case 'fusion':
         performFusion(cmd.recipeId);
         break;
@@ -1059,6 +1167,12 @@ window.GameEngine = (function () {
       g: Math.round(state.gold * 10) / 10,
       su: Math.round(state.supply * 10) / 10,
       up: state.upgrades,
+      upv: state.unlockedPassives,
+      rpv: state.researchingPassives.map((r) => ({
+        passiveId: r.passiveId,
+        remaining: Math.round(r.remaining * 10) / 10,
+        duration: r.duration,
+      })),
       rp: state.rallyPoint,
       tq: state.trainingQueue.map((q) => ({
         typeId: q.typeId,
@@ -1133,6 +1247,8 @@ window.GameEngine = (function () {
     state.gold = snap.g;
     state.supply = snap.su;
     state.upgrades = snap.up;
+    state.unlockedPassives = snap.upv || {};
+    state.researchingPassives = snap.rpv || [];
     state.rallyPoint = snap.rp;
     state.trainingQueue = snap.tq || [];
     state.supportCooldowns = snap.cd || { arrow_volley: 0, dragon_breath: 0, rally_horn: 0 };
@@ -1185,6 +1301,8 @@ window.GameEngine = (function () {
     getGoldIncomePerSec,
     getSupplyIncomePerSec,
     getUpgradeCost,
+    getUnitPassiveMods,
+    startPassiveResearch,
     issueMoveOrder,
     issueTargetOrder,
     setStance,
