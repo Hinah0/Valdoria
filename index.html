@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Valdoria — Stratégie Coop Médiévale (Étape 2)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="game-shell">
+    <!-- Barre supérieure -->
+    <header id="top-bar">
+      <div class="brand">
+        <span class="brand-crest">⚔️</span>
+        <div>
+          <div class="brand-title">VALDORIA <span id="round-badge" class="round-badge">Manche 1 / 3</span></div>
+          <div id="roles-banner" class="brand-sub">J1 : Commandant • J2 : Intendant</div>
+        </div>
+      </div>
+
+      <!-- Bascule de vue pour tester les 2 rôles en solo (Touche Tab) -->
+      <div class="role-switcher" title="Basculer entre le rôle Commandant et le rôle Intendant (Touche Tab)">
+        <button id="view-commander" class="role-tab active">⚔️ Commandant</button>
+        <button id="view-steward" class="role-tab">🏰 Intendant</button>
+      </div>
+
+      <div class="mission-status">
+        <div class="stat-pill" title="Or disponible (+ revenu par seconde)">
+          <span class="stat-label">🪙 Or</span>
+          <span id="stat-gold" class="stat-value gold">160</span>
+        </div>
+        <div class="stat-pill" title="Ravitaillement / Arcanes pour les soutiens en direct">
+          <span class="stat-label">⚡ Soutien</span>
+          <span id="stat-supply" class="stat-value arcane">65/100</span>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-label">Alliés</span>
+          <span id="stat-allies" class="stat-value ally">0</span>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-label">Ennemis</span>
+          <span id="stat-enemies" class="stat-value enemy">0</span>
+        </div>
+      </div>
+
+      <div class="top-controls">
+        <span id="net-pill" class="net-pill solo" title="État de la connexion">💻 Solo</span>
+        <button id="btn-lobby" class="hud-btn" title="Ouvrir le Lobby Coop / Multijoueur">🌐 Multi</button>
+        <button id="btn-pause" class="hud-btn" title="Pause (Espace)">⏸ Pause</button>
+        <button id="btn-save" class="hud-btn" title="Sauvegarder la partie">💾 Sauver</button>
+        <button id="btn-load" class="hud-btn" title="Charger la dernière sauvegarde">📂 Charger</button>
+        <button id="btn-reset" class="hud-btn" title="Recommencer la mission">↻ Reset</button>
+      </div>
+    </header>
+
+    <!-- Zone principale du jeu -->
+    <main id="viewport-wrap">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Bannière d'annonce -->
+      <div id="banner" class="banner hidden"></div>
+
+      <!-- Aide rapide en haut à droite -->
+      <aside id="controls-hint">
+        <div class="hint-title">Commandes</div>
+        <div><b>Tab</b> : Changer de rôle (Test solo)</div>
+        <div><b>Clic gauche / Cadre</b> : Sélectionner</div>
+        <div><b>Clic droit</b> : Déplacer / Cibler</div>
+        <div><b>1 / 2 / 3</b> : Attaque / Défense / Repli</div>
+        <div><b>ZQSD / Molette</b> : Caméra &amp; Zoom</div>
+      </aside>
+
+      <!-- Écran d'accueil / Lobby Coop en ligne -->
+      <div id="lobby-overlay" class="end-overlay">
+        <div class="end-card lobby-card">
+          <div class="switch-tag">⚔️ VALDORIA — COOP MÉDIÉVALE</div>
+          <h2>Jouer ensemble en ligne</h2>
+          <p>Choisissez comment lancer la Mission 1 : <b>Le Pont d'Osgil</b>.</p>
+
+          <div class="lobby-grid">
+            <div class="lobby-box">
+              <h3>1. Créer une partie (Joueur 1)</h3>
+              <p class="lobby-sub">Génère un code court à envoyer à ton ami.</p>
+              <button id="btn-host-room" class="hud-btn accent big" style="width:100%;">🌐 Créer une salle</button>
+              <div id="host-code-box" class="code-box hidden">
+                <span>Code à partager :</span>
+                <strong id="host-code-value">-----</strong>
+                <button id="btn-copy-code" class="mini-btn">📋 Copier</button>
+              </div>
+            </div>
+
+            <div class="lobby-box">
+              <h3>2. Rejoindre ton ami (Joueur 2)</h3>
+              <p class="lobby-sub">Entre le code donné par ton ami.</p>
+              <div class="join-row">
+                <input id="input-room-code" class="code-input" type="text" maxlength="10" placeholder="Ex: K7P3M" />
+                <button id="btn-join-room" class="hud-btn accent">Rejoindre</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="lobby-status" class="lobby-status">Prêt à jouer.</div>
+
+          <div class="lobby-footer">
+            <button id="btn-play-solo" class="hud-btn big">💻 Jouer en Solo (tester les 2 rôles)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Écran de Switch entre les manches -->
+      <div id="switch-overlay" class="end-overlay hidden">
+        <div class="end-card switch-card">
+          <div class="switch-tag">🔄 INVERSION DES RÔLES</div>
+          <h2 id="switch-title">Manche terminée !</h2>
+          <p id="switch-desc">Vos troupes survivantes se reposent (+30% PV) et la partie a été sauvegardée automatiquement.</p>
+          <div id="switch-roles-box" class="switch-roles-box"></div>
+          <p id="switch-objective" class="switch-objective"></p>
+          <button id="btn-next-round" class="hud-btn accent big">Lancer la manche suivante →</button>
+        </div>
+      </div>
+
+      <!-- Écran Victoire / Défaite -->
+      <div id="end-overlay" class="end-overlay hidden">
+        <div class="end-card">
+          <h2 id="end-title">Victoire !</h2>
+          <p id="end-desc">Le pont d'Osgil est sécurisé.</p>
+          <button id="btn-end-restart" class="hud-btn accent big">Rejouer la mission</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- BARRE INFÉRIEURE : VUE COMMANDANT -->
+    <footer id="bar-commander" class="bottom-bar commander-grid">
+      <section class="panel">
+        <div class="panel-title">⚔️ Vos Régiments &amp; Héros (Front)</div>
+        <div id="roster-list" class="roster-list"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-title">Ordres &amp; Posture Tactique</div>
+        <div id="selection-info" class="selection-info">
+          Sélectionnez un ou plusieurs régiments (clic gauche ou cadre).
+        </div>
+        <div class="stance-row">
+          <button id="stance-attack" class="stance-btn attack" data-stance="attack" title="Chasse et engage l'ennemi (+15% dégâts) [Touche 1]">
+            <span class="stance-icon">⚔️</span>
+            <span class="stance-name">Attaque</span>
+            <span class="stance-key">1</span>
+          </button>
+          <button id="stance-defend" class="stance-btn defend" data-stance="defend" title="Tient la ligne, formation serrée (+35% armure) [Touche 2]">
+            <span class="stance-icon">🛡️</span>
+            <span class="stance-name">Défense</span>
+            <span class="stance-key">2</span>
+          </button>
+          <button id="stance-retreat" class="stance-btn retreat" data-stance="retreat" title="Rompt le combat et se replie vite (+28% vitesse) [Touche 3]">
+            <span class="stance-icon">🏃</span>
+            <span class="stance-name">Repli</span>
+            <span class="stance-key">3</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-title">📡 Liaison Intendant</div>
+        <button id="btn-ping" class="hud-btn accent" style="margin-bottom:8px;">📍 Poser un Ping sur la carte</button>
+        <div id="commander-queue-info" class="mini-status">Aucun renfort en formation.</div>
+      </section>
+    </footer>
+
+    <!-- BARRE INFÉRIEURE : VUE INTENDANT -->
+    <footer id="bar-steward" class="bottom-bar steward-grid hidden">
+      <!-- Recrutement & File -->
+      <section class="panel">
+        <div class="panel-header-row">
+          <span class="panel-title">🏰 Recrutement &amp; Renforts</span>
+          <button id="btn-rally-point" class="mini-btn" title="Placer le drapeau où marchent les renforts">🚩 Ralliement</button>
+        </div>
+        <div id="train-grid" class="train-grid"></div>
+        <div id="train-queue-bar" class="queue-bar">File vide — cliquez une troupe pour la former.</div>
+      </section>
+
+      <!-- Économie, Forge & Fusions -->
+      <section class="panel">
+        <div class="panel-title">⚒️ Économie, Forge &amp; Fusions</div>
+        <div class="steward-mid-split">
+          <div id="upgrade-list" class="compact-list"></div>
+          <div id="fusion-list" class="compact-list"></div>
+        </div>
+      </section>
+
+      <!-- Soutiens directs sur le front -->
+      <section class="panel">
+        <div class="panel-title">🐉 Soutiens en Direct sur le Front</div>
+        <div id="support-list" class="support-list"></div>
+      </section>
+    </footer>
+  </div>
+
+  <!-- PeerJS pour le multijoueur en ligne sans serveur dédié -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <!-- Scripts chargés dans l'ordre -->
+  <script src="src/palette.js"></script>
+  <script src="src/sprites.js"></script>
+  <script src="src/units.js"></script>
+  <script src="src/map.js"></script>
+  <script src="src/network.js"></script>
+  <script src="src/engine.js"></script>
+  <script src="src/renderer.js"></script>
+  <script src="src/main.js"></script>
+</body>
+</html>

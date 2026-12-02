@@ -1,0 +1,15 @@
+=== VALDORIA — Stratégie Coop Médiévale ===
+
+COMMENT JOUER ENSEMBLE :
+1. Extrayez tout le contenu de ce dossier ZIP sur votre PC.
+2. Double-cliquez sur "Valdoria.exe".
+3. Joueur 1 clique sur "Créer une salle" et envoie le code (5 caractères) à Joueur 2.
+4. Joueur 2 tape le code et clique sur "Rejoindre".
+
+COMMANDES :
+- Clic gauche / Cadre : Sélectionner vos régiments (Commandant)
+- Clic droit : Déplacer / Cibler (Commandant) ou placer le Point de Ralliement (Intendant)
+- Touches 1 / 2 / 3 : Attaque / Défense / Repli
+- Alt + Clic gauche : Poser un Ping tactique pour votre ami
+- ZQSD ou Flèches + Molette : Déplacer la caméra et zoomer
+- Espace : Pause

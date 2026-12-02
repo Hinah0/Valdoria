@@ -1,0 +1,841 @@
+// Contrôles joueur Étape 3 : Solo + Multijoueur en ligne par code de salle, verrouillage des rôles & Switch synchronisé
+(function () {
+  const canvas = document.getElementById('game-canvas');
+  const ctx = canvas.getContext('2d');
+
+  // Top bar
+  const elRoundBadge = document.getElementById('round-badge');
+  const elRolesBanner = document.getElementById('roles-banner');
+  const elGold = document.getElementById('stat-gold');
+  const elSupply = document.getElementById('stat-supply');
+  const elAllies = document.getElementById('stat-allies');
+  const elEnemies = document.getElementById('stat-enemies');
+  const elBanner = document.getElementById('banner');
+  const elNetPill = document.getElementById('net-pill');
+
+  const btnViewCmd = document.getElementById('view-commander');
+  const btnViewStw = document.getElementById('view-steward');
+  const btnLobby = document.getElementById('btn-lobby');
+  const btnPause = document.getElementById('btn-pause');
+  const btnSave = document.getElementById('btn-save');
+  const btnLoad = document.getElementById('btn-load');
+  const btnReset = document.getElementById('btn-reset');
+
+  // Lobby
+  const elLobbyOverlay = document.getElementById('lobby-overlay');
+  const btnHostRoom = document.getElementById('btn-host-room');
+  const elHostCodeBox = document.getElementById('host-code-box');
+  const elHostCodeValue = document.getElementById('host-code-value');
+  const btnCopyCode = document.getElementById('btn-copy-code');
+  const inputRoomCode = document.getElementById('input-room-code');
+  const btnJoinRoom = document.getElementById('btn-join-room');
+  const elLobbyStatus = document.getElementById('lobby-status');
+  const btnPlaySolo = document.getElementById('btn-play-solo');
+
+  // Overlays
+  const elSwitchOverlay = document.getElementById('switch-overlay');
+  const elSwitchTitle = document.getElementById('switch-title');
+  const elSwitchRolesBox = document.getElementById('switch-roles-box');
+  const elSwitchObjective = document.getElementById('switch-objective');
+  const btnNextRound = document.getElementById('btn-next-round');
+
+  const elEndOverlay = document.getElementById('end-overlay');
+  const elEndTitle = document.getElementById('end-title');
+  const elEndDesc = document.getElementById('end-desc');
+  const btnEndRestart = document.getElementById('btn-end-restart');
+
+  // Barres inférieures
+  const barCommander = document.getElementById('bar-commander');
+  const barSteward = document.getElementById('bar-steward');
+
+  // Commandant
+  const elRoster = document.getElementById('roster-list');
+  const elSelectionInfo = document.getElementById('selection-info');
+  const elCmdQueueInfo = document.getElementById('commander-queue-info');
+  const btnPing = document.getElementById('btn-ping');
+  const stanceButtons = Array.from(document.querySelectorAll('.stance-btn'));
+
+  // Intendant
+  const elTrainGrid = document.getElementById('train-grid');
+  const elTrainQueueBar = document.getElementById('train-queue-bar');
+  const elUpgradeList = document.getElementById('upgrade-list');
+  const elFusionList = document.getElementById('fusion-list');
+  const elSupportList = document.getElementById('support-list');
+  const btnRallyPoint = document.getElementById('btn-rally-point');
+
+  const keys = {};
+  let dragBox = null;
+  let isPanning = false;
+  let isMinimapDragging = false;
+  let panLast = { x: 0, y: 0 };
+  let hudTimer = 0;
+  let netSyncTimer = 0;
+  let lobbyOpen = true;
+
+  let cursorTool = null;
+  let lastMouseWorld = null;
+
+  let lastRosterSig = '';
+  let lastTrainSig = '';
+  let lastUpgradeSig = '';
+  let lastFusionSig = '';
+  let lastSupportSig = '';
+
+  function resize() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    canvas.width = Math.max(320, Math.floor(rect.width));
+    canvas.height = Math.max(240, Math.floor(rect.height));
+  }
+
+  function dispatchCommand(cmd) {
+    if (window.Network.net.mode === 'client') {
+      window.Network.sendCommand(cmd);
+    } else {
+      window.GameEngine.applyCommand(cmd);
+    }
+  }
+
+  function setCursorTool(mode, radius) {
+    if (cursorTool && cursorTool.mode === mode) {
+      cursorTool = null;
+    } else {
+      cursorTool = { mode, radius: radius || 16, world: lastMouseWorld };
+    }
+    btnRallyPoint.classList.toggle('active', cursorTool?.mode === 'rally');
+    refreshHUD(true);
+  }
+
+  function applyRoleUI(role) {
+    window.GameEngine.state.activeViewRole = role;
+    cursorTool = null;
+    btnRallyPoint.classList.remove('active');
+    btnViewCmd.classList.toggle('active', role === 'commander');
+    btnViewStw.classList.toggle('active', role === 'steward');
+    barCommander.classList.toggle('hidden', role !== 'commander');
+    barSteward.classList.toggle('hidden', role !== 'steward');
+  }
+
+  // En multijoueur, verrouille automatiquement le rôle selon le joueur (J1 ou J2) et la manche
+  function syncRoleForMultiplayer() {
+    if (!window.Network.isMultiplayer()) {
+      btnViewCmd.disabled = false;
+      btnViewStw.disabled = false;
+      return;
+    }
+    const st = window.GameEngine.state;
+    const myNum = window.Network.net.localPlayerNum;
+    const myRole = st.commanderPlayer === myNum ? 'commander' : 'steward';
+    if (st.activeViewRole !== myRole) {
+      applyRoleUI(myRole);
+    }
+    btnViewCmd.disabled = myRole !== 'commander';
+    btnViewStw.disabled = myRole !== 'steward';
+  }
+
+  function setActiveViewRole(role) {
+    if (window.Network.isMultiplayer()) return; // Verrouillé en multi !
+    applyRoleUI(role);
+    refreshHUD(true);
+  }
+
+  function getSelectedAllies() {
+    return window.GameEngine.state.regiments.filter((r) => r.alive && r.team === 'ally' && r.selected);
+  }
+
+  function applyStanceToSelected(stanceId) {
+    const sel = getSelectedAllies();
+    if (sel.length === 0) return;
+    dispatchCommand({
+      type: 'stance',
+      regIds: sel.map((r) => r.id),
+      stance: stanceId,
+    });
+    refreshHUD(true);
+  }
+
+  function selectRegimentOnly(reg, centerCamera = false) {
+    for (const r of window.GameEngine.state.regiments) {
+      r.selected = r.id === reg.id;
+    }
+    if (centerCamera) {
+      window.Renderer.camera.x = reg.x;
+      window.Renderer.camera.y = reg.y;
+    }
+    refreshHUD(true);
+  }
+
+  function updateNetworkBadge(status, text) {
+    elLobbyStatus.textContent = text;
+    elNetPill.className = 'net-pill';
+    if (status === 'connected') {
+      elNetPill.classList.add('online');
+      elNetPill.textContent = `🟢 J${window.Network.net.localPlayerNum} • ${window.Network.net.roomCode}`;
+    } else if (status === 'waiting' || status === 'connecting') {
+      elNetPill.classList.add('waiting');
+      elNetPill.textContent = `🟡 Salle ${window.Network.net.roomCode || '...'}`;
+    } else if (status === 'error') {
+      elNetPill.classList.add('error');
+      elNetPill.textContent = '🔴 Hors ligne';
+    } else {
+      elNetPill.textContent = '💻 Solo';
+    }
+  }
+
+  function refreshHUD(force = false) {
+    const E = window.GameEngine;
+    const state = E.state;
+    const { TYPES, TRAINABLE_IDS, FUSION_RECIPES, UPGRADES, SUPPORTS, STANCES } = window.UnitDefs;
+
+    syncRoleForMultiplayer();
+
+    const allies = state.regiments.filter((r) => r.alive && r.team === 'ally');
+    const enemies = state.regiments.filter((r) => r.alive && r.team === 'enemy');
+    const visibleEnemies = enemies.filter((r) => window.GameMap.isVisibleWorld(r.x, r.y));
+    const allySoldiers = allies.reduce((acc, r) => acc + E.getRegimentStats(r).aliveCount, 0);
+    const visEnemySoldiers = visibleEnemies.reduce((acc, r) => acc + E.getRegimentStats(r).aliveCount, 0);
+    const hiddenCount = enemies.length - visibleEnemies.length;
+
+    elRoundBadge.textContent = `Manche ${state.round} / ${state.maxRounds}`;
+    const myTag = window.Network.isMultiplayer() ? ` (Vous = J${window.Network.net.localPlayerNum})` : '';
+    elRolesBanner.textContent = `J${state.commanderPlayer} : Commandant • J${state.stewardPlayer} : Intendant${myTag}`;
+    elGold.textContent = `${Math.floor(state.gold)} (+${E.getGoldIncomePerSec()}/s)`;
+    elSupply.textContent = `${Math.floor(state.supply)}/${state.maxSupply}`;
+    elAllies.textContent = `${allySoldiers} (${allies.length})`;
+    elEnemies.textContent = hiddenCount > 0 ? `${visEnemySoldiers} repérés (+?)` : `${visEnemySoldiers} (${visibleEnemies.length})`;
+
+    const isClient = window.Network.net.mode === 'client';
+    btnSave.disabled = isClient;
+    btnLoad.disabled = isClient || !E.hasSave();
+    btnReset.disabled = isClient;
+    btnPause.textContent = state.paused ? '▶ Reprendre' : '⏸ Pause';
+
+    if (state.bannerTimer > 0 && state.bannerText) {
+      elBanner.textContent = state.bannerText;
+      elBanner.classList.remove('hidden');
+    } else {
+      elBanner.classList.add('hidden');
+    }
+
+    if (state.phase === 'round_transition') {
+      const nextRoundDef = E.ROUNDS[state.round - 1];
+      elSwitchOverlay.classList.remove('hidden');
+      elSwitchTitle.textContent = `Manche ${state.round - 1} remportée !`;
+      elSwitchRolesBox.innerHTML = `
+        <div class="role-box-item">
+          <strong>⚔️ Nouveau Commandant</strong>
+          Joueur ${state.commanderPlayer} dirige les troupes au front
+        </div>
+        <div class="role-box-item">
+          <strong>🏰 Nouvel Intendant</strong>
+          Joueur ${state.stewardPlayer} gère l'économie, les fusions &amp; les soutiens
+        </div>
+      `;
+      elSwitchObjective.textContent = nextRoundDef ? `${nextRoundDef.title} — ${nextRoundDef.objective}` : '';
+    } else {
+      elSwitchOverlay.classList.add('hidden');
+    }
+
+    if (state.outcome) {
+      elEndOverlay.classList.remove('hidden');
+      if (state.outcome === 'victory') {
+        elEndTitle.textContent = 'Victoire Totale !';
+        elEndDesc.textContent = 'Vous avez repoussé les 3 manches en alternant vos rôles et sécurisé la vallée d\'Osgil.';
+      } else {
+        elEndTitle.textContent = 'Défaite...';
+        elEndDesc.textContent = 'Vos forces ont été submergées. Coordonnez les renforts, les fusions et le Souffle de Dragon !';
+      }
+      btnEndRestart.disabled = isClient;
+    } else {
+      elEndOverlay.classList.add('hidden');
+    }
+
+    // --- HUD COMMANDANT ---
+    if (state.activeViewRole === 'commander') {
+      const rosterSig = allies.map((r) => `${r.id}:${r.selected ? 1 : 0}:${r.stance}`).join('|');
+      if (force || rosterSig !== lastRosterSig) {
+        lastRosterSig = rosterSig;
+        elRoster.innerHTML = '';
+        for (const reg of allies) {
+          const stats = E.getRegimentStats(reg);
+          const pct = Math.round((stats.totalHp / stats.maxHp) * 100);
+          const stanceIcon = STANCES[reg.stance].icon;
+          const card = document.createElement('div');
+          card.dataset.regId = String(reg.id);
+          card.className = `roster-card${reg.selected ? ' selected' : ''}${reg.def.isFused ? ' fused' : ''}`;
+          card.innerHTML = `
+            <div class="roster-top">
+              <span class="roster-name">${reg.def.name}</span>
+              <span class="roster-stance">${stanceIcon}</span>
+            </div>
+            <div class="roster-count">${stats.aliveCount} / ${stats.maxCount} soldat${stats.maxCount > 1 ? 's' : ''}</div>
+            <div class="hp-track"><div class="hp-fill${pct < 35 ? ' low' : ''}" style="width:${pct}%"></div></div>
+          `;
+          card.addEventListener('click', (ev) => {
+            if (ev.shiftKey) {
+              reg.selected = !reg.selected;
+              refreshHUD(true);
+            } else {
+              selectRegimentOnly(reg, true);
+            }
+          });
+          elRoster.appendChild(card);
+        }
+      } else {
+        for (const reg of allies) {
+          const card = elRoster.querySelector(`[data-reg-id="${reg.id}"]`);
+          if (!card) continue;
+          const stats = E.getRegimentStats(reg);
+          const pct = Math.round((stats.totalHp / stats.maxHp) * 100);
+          const countEl = card.querySelector('.roster-count');
+          const fillEl = card.querySelector('.hp-fill');
+          if (countEl) countEl.textContent = `${stats.aliveCount} / ${stats.maxCount} soldat${stats.maxCount > 1 ? 's' : ''}`;
+          if (fillEl) {
+            fillEl.style.width = `${pct}%`;
+            fillEl.classList.toggle('low', pct < 35);
+          }
+        }
+      }
+
+      const selected = getSelectedAllies();
+      if (selected.length === 0) {
+        elSelectionInfo.innerHTML = 'Sélectionnez un ou plusieurs régiments (clic gauche, cadre ou liste).';
+        stanceButtons.forEach((b) => {
+          b.disabled = true;
+          b.classList.remove('active');
+        });
+      } else {
+        if (selected.length === 1) {
+          const r = selected[0];
+          const st = E.getRegimentStats(r);
+          elSelectionInfo.innerHTML = `<b>${r.def.name}</b> (${st.aliveCount}/${st.maxCount}) — ${r.def.roleText}`;
+        } else {
+          elSelectionInfo.innerHTML = `<b>${selected.length} régiments sélectionnés</b> — Clic droit pour les déplacer ensemble.`;
+        }
+        const sameStance = selected.every((r) => r.stance === selected[0].stance) ? selected[0].stance : null;
+        stanceButtons.forEach((b) => {
+          b.disabled = false;
+          b.classList.toggle('active', b.dataset.stance === sameStance);
+        });
+      }
+
+      if (state.trainingQueue.length > 0) {
+        const cur = state.trainingQueue[0];
+        elCmdQueueInfo.textContent = `Renfort en formation : ${TYPES[cur.typeId].name} (${Math.ceil(cur.remaining)}s) • File : ${state.trainingQueue.length}/4`;
+      } else {
+        elCmdQueueInfo.textContent = window.Network.isMultiplayer()
+          ? 'Aucun renfort en formation. Posez un Ping pour prévenir votre Intendant !'
+          : 'Aucun renfort en formation. (Touche Tab pour basculer sur l\'Intendant)';
+      }
+    }
+
+    // --- HUD INTENDANT ---
+    if (state.activeViewRole === 'steward') {
+      const trainSig = `${Math.floor(state.gold / 10)}:${state.trainingQueue.length}`;
+      if (force || trainSig !== lastTrainSig) {
+        lastTrainSig = trainSig;
+        elTrainGrid.innerHTML = '';
+        for (const tid of TRAINABLE_IDS) {
+          const def = TYPES[tid];
+          const btn = document.createElement('button');
+          btn.className = 'train-btn';
+          btn.disabled = state.gold < def.cost || state.trainingQueue.length >= 4;
+          btn.title = `${def.roleText} (${def.trainTime}s)`;
+          btn.innerHTML = `<span>${def.name}</span><span class="cost-tag">🪙 ${def.cost}</span>`;
+          btn.addEventListener('click', () => {
+            dispatchCommand({ type: 'queueUnit', typeId: tid });
+            refreshHUD(true);
+          });
+          elTrainGrid.appendChild(btn);
+        }
+      }
+
+      if (state.trainingQueue.length > 0) {
+        const cur = state.trainingQueue[0];
+        const pct = Math.round(((cur.duration - cur.remaining) / cur.duration) * 100);
+        elTrainQueueBar.textContent = `En formation : ${TYPES[cur.typeId].name} (${pct}%) — File : ${state.trainingQueue.length}/4`;
+      } else {
+        elTrainQueueBar.textContent = 'File vide — formez des troupes pour alimenter le front.';
+      }
+
+      const upgSig = `${Math.floor(state.gold / 10)}:${state.upgrades.economy}:${state.upgrades.weapons}:${state.upgrades.armor}`;
+      if (force || upgSig !== lastUpgradeSig) {
+        lastUpgradeSig = upgSig;
+        elUpgradeList.innerHTML = '';
+        for (const upg of Object.values(UPGRADES)) {
+          const lvl = state.upgrades[upg.id];
+          const cost = E.getUpgradeCost(upg.id);
+          const btn = document.createElement('button');
+          btn.className = 'action-row-btn';
+          btn.disabled = cost === null || state.gold < cost;
+          btn.title = upg.desc;
+          btn.innerHTML = `
+            <div>
+              <div class="row-main">${upg.icon} ${upg.name} (${lvl}/${upg.maxLevel})</div>
+              <div class="row-sub">${upg.desc}</div>
+            </div>
+            <span class="cost-tag">${cost === null ? 'MAX' : '🪙 ' + cost}</span>
+          `;
+          btn.addEventListener('click', () => {
+            dispatchCommand({ type: 'buyUpgrade', upgId: upg.id });
+            refreshHUD(true);
+          });
+          elUpgradeList.appendChild(btn);
+        }
+      }
+
+      const fusionSig =
+        `${Math.floor(state.gold / 10)}:` +
+        FUSION_RECIPES.map((r) => (E.findFusionPair(r) ? '1' : '0')).join('');
+      if (force || fusionSig !== lastFusionSig) {
+        lastFusionSig = fusionSig;
+        elFusionList.innerHTML = '';
+        for (const recipe of FUSION_RECIPES) {
+          const pair = E.findFusionPair(recipe);
+          const canAfford = state.gold >= (recipe.goldCost || 0);
+          const btn = document.createElement('button');
+          btn.className = 'action-row-btn fusion';
+          btn.disabled = !pair || !canAfford;
+          btn.title = recipe.desc;
+          btn.innerHTML = `
+            <div>
+              <div class="row-main">✨ ${recipe.name}</div>
+              <div class="row-sub">${recipe.recipeLabel}</div>
+            </div>
+            <span class="cost-tag">${pair ? '🪙 ' + recipe.goldCost : 'Indispo'}</span>
+          `;
+          btn.addEventListener('click', () => {
+            dispatchCommand({ type: 'fusion', recipeId: recipe.id });
+            refreshHUD(true);
+          });
+          elFusionList.appendChild(btn);
+        }
+      }
+
+      const supSig =
+        `${Math.floor(state.supply / 5)}:` +
+        `${cursorTool?.mode || ''}:` +
+        Object.keys(SUPPORTS)
+          .map((k) => Math.ceil(state.supportCooldowns[k] || 0))
+          .join(',');
+      if (force || supSig !== lastSupportSig) {
+        lastSupportSig = supSig;
+        elSupportList.innerHTML = '';
+        for (const sup of Object.values(SUPPORTS)) {
+          const cd = Math.ceil(state.supportCooldowns[sup.id] || 0);
+          const ready = E.canUseSupport(sup.id);
+          const isTargeting = cursorTool?.mode === sup.id;
+          const btn = document.createElement('button');
+          btn.className = `support-btn${isTargeting ? ' active-target' : ''}`;
+          btn.disabled = !ready;
+          btn.title = sup.desc;
+          btn.innerHTML = `
+            <div>
+              <div class="row-main">${sup.icon} ${sup.name}</div>
+              <div class="row-sub">${isTargeting ? 'Cliquez sur la carte pour déclencher !' : sup.desc}</div>
+            </div>
+            <span class="support-pill">${cd > 0 ? cd + 's' : '⚡ ' + sup.supplyCost}</span>
+          `;
+          btn.addEventListener('click', () => {
+            setCursorTool(sup.id, sup.radius);
+          });
+          elSupportList.appendChild(btn);
+        }
+      }
+    }
+  }
+
+  // --- ÉVÉNEMENTS RÉSEAU ---
+  window.Network.net.onStatusChange = (status, text) => {
+    updateNetworkBadge(status, text);
+  };
+
+  window.Network.net.onCommandReceived = (cmd) => {
+    window.GameEngine.applyCommand(cmd);
+  };
+
+  window.Network.net.onSnapshotReceived = (snap) => {
+    window.GameEngine.applyNetworkSnapshot(snap);
+  };
+
+  window.Network.net.onConnected = () => {
+    lobbyOpen = false;
+    elLobbyOverlay.classList.add('hidden');
+    if (window.Network.net.mode === 'host') {
+      window.GameEngine.resetBattle();
+      window.GameEngine.state.paused = false;
+      window.Network.sendSnapshot(window.GameEngine.getNetworkSnapshot());
+    }
+    window.Renderer.camera.x = 340;
+    window.Renderer.camera.y = 340;
+    syncRoleForMultiplayer();
+    refreshHUD(true);
+  };
+
+  window.Network.net.onDisconnected = () => {
+    window.GameEngine.showBanner('⚠️ Connexion interrompue avec ton ami.', 4.0);
+    refreshHUD(true);
+  };
+
+  // --- BOUTONS LOBBY ---
+  btnHostRoom.addEventListener('click', () => {
+    const code = window.Network.hostRoom();
+    if (code) {
+      elHostCodeValue.textContent = code;
+      elHostCodeBox.classList.remove('hidden');
+    }
+  });
+
+  btnCopyCode.addEventListener('click', () => {
+    const code = elHostCodeValue.textContent;
+    if (navigator.clipboard && code) {
+      navigator.clipboard.writeText(code).catch(() => {});
+      btnCopyCode.textContent = '✅ Copié !';
+      setTimeout(() => (btnCopyCode.textContent = '📋 Copier'), 1500);
+    }
+  });
+
+  btnJoinRoom.addEventListener('click', () => {
+    window.Network.joinRoom(inputRoomCode.value);
+  });
+
+  inputRoomCode.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') window.Network.joinRoom(inputRoomCode.value);
+  });
+
+  btnPlaySolo.addEventListener('click', () => {
+    window.Network.disconnect();
+    elHostCodeBox.classList.add('hidden');
+    lobbyOpen = false;
+    elLobbyOverlay.classList.add('hidden');
+    window.GameEngine.state.paused = false;
+    applyRoleUI('commander');
+    refreshHUD(true);
+  });
+
+  btnLobby.addEventListener('click', () => {
+    lobbyOpen = !lobbyOpen;
+    elLobbyOverlay.classList.toggle('hidden', !lobbyOpen);
+  });
+
+  // --- SOURIS SUR LE CANVAS ---
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  canvas.addEventListener('mousedown', (e) => {
+    if (lobbyOpen) return;
+    const rect = canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const world = window.Renderer.screenToWorld(canvas, sx, sy);
+
+    if (e.button === 1) {
+      isPanning = true;
+      panLast = { x: sx, y: sy };
+      return;
+    }
+
+    // Clic gauche sur la minimap : déplace la caméra directement
+    if (e.button === 0) {
+      const mmWorld = window.Renderer.minimapClickToWorld(canvas, sx, sy);
+      if (mmWorld) {
+        isMinimapDragging = true;
+        window.Renderer.camera.x = mmWorld.x;
+        window.Renderer.camera.y = mmWorld.y;
+        return;
+      }
+    }
+
+    if (e.button === 2 && cursorTool) {
+      cursorTool = null;
+      btnRallyPoint.classList.remove('active');
+      refreshHUD(true);
+      return;
+    }
+
+    if (e.button === 0 && cursorTool) {
+      const mode = cursorTool.mode;
+      if (mode === 'rally') {
+        dispatchCommand({ type: 'setRally', x: world.x, y: world.y });
+      } else if (mode === 'ping') {
+        dispatchCommand({
+          type: 'ping',
+          x: world.x,
+          y: world.y,
+          label: window.GameEngine.state.activeViewRole === 'commander' ? 'Besoin de soutien !' : 'Frappe / Renfort ici !',
+          color: window.GameEngine.state.activeViewRole === 'commander' ? '#60a5fa' : '#f2c14e',
+        });
+      } else {
+        dispatchCommand({ type: 'support', supportId: mode, x: world.x, y: world.y });
+      }
+      cursorTool = null;
+      btnRallyPoint.classList.remove('active');
+      refreshHUD(true);
+      return;
+    }
+
+    if (e.button === 0 && e.altKey) {
+      dispatchCommand({
+        type: 'ping',
+        x: world.x,
+        y: world.y,
+        label: window.GameEngine.state.activeViewRole === 'commander' ? 'Besoin de soutien !' : 'Renfort ici !',
+        color: window.GameEngine.state.activeViewRole === 'commander' ? '#60a5fa' : '#f2c14e',
+      });
+      return;
+    }
+
+    if (window.GameEngine.state.activeViewRole === 'commander') {
+      if (e.button === 0) {
+        dragBox = { x1: sx, y1: sy, x2: sx, y2: sy, shift: e.shiftKey };
+      } else if (e.button === 2) {
+        const selected = getSelectedAllies();
+        if (selected.length === 0) return;
+
+        let clickedEnemy = null;
+        let bestDist = 28;
+        for (const reg of window.GameEngine.state.regiments) {
+          if (!reg.alive || reg.team !== 'enemy') continue;
+          const d = Math.hypot(reg.x - world.x, reg.y - world.y);
+          if (d < bestDist) {
+            bestDist = d;
+            clickedEnemy = reg;
+          }
+        }
+
+        if (clickedEnemy) {
+          for (const reg of selected) {
+            dispatchCommand({ type: 'target', regId: reg.id, targetId: clickedEnemy.id });
+          }
+        } else {
+          const count = selected.length;
+          selected.forEach((reg, idx) => {
+            const angle = (idx / Math.max(1, count)) * Math.PI * 2;
+            const spread = count === 1 ? 0 : 20;
+            dispatchCommand({
+              type: 'move',
+              regId: reg.id,
+              x: world.x + Math.cos(angle) * spread,
+              y: world.y + Math.sin(angle) * spread,
+            });
+          });
+        }
+        refreshHUD(true);
+      }
+    } else if (e.button === 2) {
+      dispatchCommand({ type: 'setRally', x: world.x, y: world.y });
+    }
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    lastMouseWorld = window.Renderer.screenToWorld(canvas, sx, sy);
+    if (cursorTool) cursorTool.world = lastMouseWorld;
+
+    if (isMinimapDragging) {
+      const mmWorld = window.Renderer.minimapClickToWorld(canvas, sx, sy);
+      if (mmWorld) {
+        window.Renderer.camera.x = mmWorld.x;
+        window.Renderer.camera.y = mmWorld.y;
+      }
+      return;
+    }
+
+    if (isPanning) {
+      const dx = (sx - panLast.x) / window.Renderer.camera.zoom;
+      const dy = (sy - panLast.y) / window.Renderer.camera.zoom;
+      window.Renderer.camera.x -= dx;
+      window.Renderer.camera.y -= dy;
+      panLast = { x: sx, y: sy };
+      return;
+    }
+
+    if (dragBox) {
+      dragBox.x2 = sx;
+      dragBox.y2 = sy;
+    }
+  });
+
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 0 && isMinimapDragging) {
+      isMinimapDragging = false;
+      return;
+    }
+    if (e.button === 1) {
+      isPanning = false;
+      return;
+    }
+    if (e.button === 0 && dragBox) {
+      const w = Math.abs(dragBox.x2 - dragBox.x1);
+      const h = Math.abs(dragBox.y2 - dragBox.y1);
+      const allies = window.GameEngine.state.regiments.filter((r) => r.alive && r.team === 'ally');
+
+      if (!dragBox.shift) {
+        allies.forEach((r) => (r.selected = false));
+      }
+
+      if (w < 6 && h < 6) {
+        const world = window.Renderer.screenToWorld(canvas, dragBox.x2, dragBox.y2);
+        let best = null;
+        let bestDist = 30;
+        for (const r of allies) {
+          const d = Math.hypot(r.x - world.x, r.y - world.y);
+          if (d < bestDist) {
+            bestDist = d;
+            best = r;
+          }
+        }
+        if (best) best.selected = true;
+      } else {
+        const p1 = window.Renderer.screenToWorld(canvas, Math.min(dragBox.x1, dragBox.x2), Math.min(dragBox.y1, dragBox.y2));
+        const p2 = window.Renderer.screenToWorld(canvas, Math.max(dragBox.x1, dragBox.x2), Math.max(dragBox.y1, dragBox.y2));
+        for (const r of allies) {
+          if (r.x >= p1.x && r.x <= p2.x && r.y >= p1.y && r.y <= p2.y) {
+            r.selected = true;
+          }
+        }
+      }
+
+      dragBox = null;
+      refreshHUD(true);
+    }
+  });
+
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const cam = window.Renderer.camera;
+    const factor = e.deltaY < 0 ? 1.12 : 0.9;
+    cam.zoom = Math.max(cam.minZoom, Math.min(cam.maxZoom, cam.zoom * factor));
+  }, { passive: false });
+
+  // --- CLAVIER ---
+  window.addEventListener('keydown', (e) => {
+    if (document.activeElement === inputRoomCode) return;
+    keys[e.code] = true;
+    if (e.code === 'Tab' && !window.Network.isMultiplayer()) {
+      e.preventDefault();
+      const next = window.GameEngine.state.activeViewRole === 'commander' ? 'steward' : 'commander';
+      setActiveViewRole(next);
+    }
+    if (e.code === 'Escape' && cursorTool) {
+      cursorTool = null;
+      btnRallyPoint.classList.remove('active');
+      refreshHUD(true);
+    }
+    if (window.GameEngine.state.activeViewRole === 'commander') {
+      if (e.code === 'Digit1' || e.code === 'Numpad1') applyStanceToSelected('attack');
+      if (e.code === 'Digit2' || e.code === 'Numpad2') applyStanceToSelected('defend');
+      if (e.code === 'Digit3' || e.code === 'Numpad3') applyStanceToSelected('retreat');
+    }
+    if (e.code === 'Space' && !lobbyOpen) {
+      e.preventDefault();
+      dispatchCommand({ type: 'togglePause' });
+      refreshHUD(true);
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    keys[e.code] = false;
+  });
+
+  // --- BOUTONS HUD ---
+  btnViewCmd.addEventListener('click', () => setActiveViewRole('commander'));
+  btnViewStw.addEventListener('click', () => setActiveViewRole('steward'));
+  btnPing.addEventListener('click', () => setCursorTool('ping', 18));
+  btnRallyPoint.addEventListener('click', () => setCursorTool('rally', 14));
+
+  stanceButtons.forEach((btn) => {
+    btn.addEventListener('click', () => applyStanceToSelected(btn.dataset.stance));
+  });
+
+  btnPause.addEventListener('click', () => {
+    dispatchCommand({ type: 'togglePause' });
+    refreshHUD(true);
+  });
+
+  btnSave.addEventListener('click', () => {
+    window.GameEngine.saveGame(false);
+    refreshHUD(true);
+  });
+
+  btnLoad.addEventListener('click', () => {
+    if (window.GameEngine.loadGame()) {
+      if (window.Network.net.mode === 'host') {
+        window.Network.sendSnapshot(window.GameEngine.getNetworkSnapshot());
+      }
+      refreshHUD(true);
+    }
+  });
+
+  btnNextRound.addEventListener('click', () => {
+    dispatchCommand({ type: 'nextRound' });
+    refreshHUD(true);
+  });
+
+  function restart() {
+    dispatchCommand({ type: 'reset' });
+    window.Renderer.camera.x = 340;
+    window.Renderer.camera.y = 340;
+    if (!window.Network.isMultiplayer()) {
+      applyRoleUI('commander');
+    }
+    refreshHUD(true);
+  }
+
+  btnReset.addEventListener('click', restart);
+  btnEndRestart.addEventListener('click', restart);
+
+  // --- INIT & BOUCLE ---
+  window.Sprites.init();
+  window.GameMap.build();
+  window.Renderer.bakeStaticMap();
+  resize();
+  window.addEventListener('resize', resize);
+
+  window.GameEngine.resetBattle();
+  window.GameEngine.state.paused = true; // En pause tant que le Lobby est ouvert
+  window.Renderer.camera.x = 310;
+  window.Renderer.camera.y = 240;
+  applyRoleUI('commander');
+  refreshHUD(true);
+
+  let lastTs = performance.now();
+  function loop(ts) {
+    const dt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
+
+    if (!lobbyOpen) {
+      const camSpeed = (220 / window.Renderer.camera.zoom) * dt;
+      if (keys.KeyW || keys.ArrowUp) window.Renderer.camera.y -= camSpeed;
+      if (keys.KeyS || keys.ArrowDown) window.Renderer.camera.y += camSpeed;
+      if (keys.KeyA || keys.ArrowLeft) window.Renderer.camera.x -= camSpeed;
+      if (keys.KeyD || keys.ArrowRight) window.Renderer.camera.x += camSpeed;
+    }
+
+    // L'Invité (client) reçoit l'état depuis l'Hôte ; Solo & Hôte simulent localement
+    if (window.Network.net.mode !== 'client') {
+      window.GameEngine.update(dt);
+    }
+
+    // L'Hôte diffuse un snapshot compact (~15 Hz) à l'Invité
+    if (window.Network.net.mode === 'host' && window.Network.net.status === 'connected') {
+      netSyncTimer += dt;
+      if (netSyncTimer >= 0.065) {
+        netSyncTimer = 0;
+        window.Network.sendSnapshot(window.GameEngine.getNetworkSnapshot());
+      }
+    }
+
+    window.Renderer.render(canvas, ctx, dragBox, cursorTool);
+
+    hudTimer += dt;
+    if (hudTimer >= 0.2) {
+      hudTimer = 0;
+      refreshHUD(false);
+    }
+
+    requestAnimationFrame(loop);
+  }
+
+  requestAnimationFrame(loop);
+})();

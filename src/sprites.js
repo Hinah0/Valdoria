@@ -1,0 +1,502 @@
+// Générateur de sprites & tuiles Pixel Art 16-bit (rendu net sans flou)
+window.Sprites = (function () {
+  const P = window.PALETTE;
+  const TILE = 16; // 16x16 pixels logiques par tuile
+
+  function createCanvas(w, h) {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    return { c, ctx };
+  }
+
+  function px(ctx, x, y, w, h, color) {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+  }
+
+  // Dessine un sprite à partir d'une grille de caractères (pixel art exact)
+  function fromGrid(grid, colors, scale = 1) {
+    const h = grid.length;
+    const w = grid[0].length;
+    const { c, ctx } = createCanvas(w * scale, h * scale);
+    for (let y = 0; y < h; y++) {
+      const row = grid[y];
+      for (let x = 0; x < w; x++) {
+        const ch = row[x];
+        if (ch !== '.' && colors[ch]) {
+          ctx.fillStyle = colors[ch];
+          ctx.fillRect(x * scale, y * scale, scale, scale);
+        }
+      }
+    }
+    return c;
+  }
+
+  const cache = {
+    tiles: {},
+    buildings: {},
+    units: {},
+  };
+
+  function buildTiles() {
+    // 4 variantes d'herbe
+    for (let v = 0; v < 4; v++) {
+      const { c, ctx } = createCanvas(TILE, TILE);
+      px(ctx, 0, 0, 16, 16, P.grassBase);
+      if (v === 1) {
+        px(ctx, 3, 4, 2, 1, P.grassLight);
+        px(ctx, 4, 3, 1, 2, P.grassDark);
+        px(ctx, 11, 11, 2, 1, P.grassLight);
+        px(ctx, 12, 10, 1, 2, P.grassDark);
+      } else if (v === 2) {
+        px(ctx, 2, 11, 1, 2, P.grassDark);
+        px(ctx, 3, 12, 1, 1, P.grassLight);
+        px(ctx, 10, 4, 2, 2, P.grassLight);
+        px(ctx, 11, 3, 1, 1, P.flowerYellow);
+      } else if (v === 3) {
+        px(ctx, 6, 7, 1, 2, P.grassDark);
+        px(ctx, 7, 6, 1, 2, P.grassLight);
+        px(ctx, 13, 3, 1, 1, P.flowerWhite);
+      }
+      cache.tiles['grass_' + v] = c;
+    }
+
+    // Terre battue
+    {
+      const { c, ctx } = createCanvas(TILE, TILE);
+      px(ctx, 0, 0, 16, 16, P.dirtBase);
+      px(ctx, 2, 3, 3, 2, P.dirtLight);
+      px(ctx, 10, 10, 3, 2, P.dirtDark);
+      px(ctx, 6, 12, 2, 1, P.dirtLight);
+      px(ctx, 12, 4, 2, 1, P.dirtDark);
+      cache.tiles.dirt = c;
+    }
+
+    // Pavés médiévaux (style image de référence)
+    {
+      const { c, ctx } = createCanvas(TILE, TILE);
+      px(ctx, 0, 0, 16, 16, P.cobbleMortar);
+      const stones = [
+        [1, 1, 6, 4, P.cobbleBase], [8, 1, 7, 4, P.cobbleLight],
+        [1, 6, 4, 4, P.cobbleLight], [6, 6, 6, 4, P.cobbleBase], [13, 6, 2, 4, P.cobbleDark],
+        [1, 11, 7, 4, P.cobbleBase], [9, 11, 6, 4, P.cobbleDark],
+      ];
+      for (const [x, y, w, h, col] of stones) {
+        px(ctx, x, y, w, h, col);
+        px(ctx, x, y, w, 1, P.cobbleLight);
+      }
+      cache.tiles.cobble = c;
+    }
+
+    // Sol camp ennemi
+    {
+      const { c, ctx } = createCanvas(TILE, TILE);
+      px(ctx, 0, 0, 16, 16, P.evilGround);
+      px(ctx, 2, 2, 4, 2, P.evilGroundDark);
+      px(ctx, 10, 9, 4, 3, P.evilGroundDark);
+      px(ctx, 5, 12, 2, 1, '#756d66');
+      cache.tiles.evil = c;
+    }
+
+    // Eau (2 frames pour légère animation)
+    for (let f = 0; f < 2; f++) {
+      const { c, ctx } = createCanvas(TILE, TILE);
+      px(ctx, 0, 0, 16, 16, P.waterBase);
+      const shift = f * 4;
+      px(ctx, (2 + shift) % 13, 4, 4, 1, P.waterLight);
+      px(ctx, (8 + shift) % 13, 11, 4, 1, P.waterLight);
+      px(ctx, (5 + shift) % 13, 8, 3, 1, P.waterDeep);
+      cache.tiles['water_' + f] = c;
+    }
+
+    // Pont en bois horizontal (avec planches et rambardes comme sur l'image)
+    {
+      const { c, ctx } = createCanvas(TILE, TILE);
+      px(ctx, 0, 0, 16, 16, P.woodPlank);
+      for (let x = 0; x < 16; x += 4) {
+        px(ctx, x, 0, 1, 16, P.woodDark);
+        px(ctx, x + 1, 1, 2, 14, P.woodBase);
+        px(ctx, x + 1, 2, 1, 12, P.woodLight);
+      }
+      cache.tiles.bridge = c;
+    }
+
+    // Rambarde haute / basse de pont
+    {
+      const { c, ctx } = createCanvas(TILE, TILE);
+      ctx.drawImage(cache.tiles.bridge, 0, 0);
+      px(ctx, 0, 0, 16, 3, P.woodDark);
+      px(ctx, 0, 1, 16, 1, P.woodLight);
+      px(ctx, 2, 0, 2, 4, P.outline);
+      px(ctx, 12, 0, 2, 4, P.outline);
+      cache.tiles.bridgeTop = c;
+    }
+    {
+      const { c, ctx } = createCanvas(TILE, TILE);
+      ctx.drawImage(cache.tiles.bridge, 0, 0);
+      px(ctx, 0, 13, 16, 3, P.woodDark);
+      px(ctx, 0, 14, 16, 1, P.woodLight);
+      px(ctx, 2, 12, 2, 4, P.outline);
+      px(ctx, 12, 12, 2, 4, P.outline);
+      cache.tiles.bridgeBottom = c;
+    }
+
+    // Arbre pin touffu (16x22)
+    {
+      const { c, ctx } = createCanvas(16, 22);
+      // Ombre
+      px(ctx, 3, 18, 10, 3, P.shadow);
+      // Tronc
+      px(ctx, 6, 15, 4, 5, P.outline);
+      px(ctx, 7, 15, 2, 4, P.woodDark);
+      // Feuillage en 3 étages avec contour net
+      const layers = [
+        [2, 10, 12, 6],
+        [3, 5, 10, 6],
+        [5, 1, 6, 5],
+      ];
+      for (const [x, y, w, h] of layers) {
+        px(ctx, x - 1, y, w + 2, h, P.outline);
+        px(ctx, x, y - 1, w, h + 2, P.outline);
+      }
+      px(ctx, 2, 10, 12, 6, P.grassDeep);
+      px(ctx, 3, 10, 10, 4, P.grassDark);
+      px(ctx, 3, 5, 10, 6, P.grassDark);
+      px(ctx, 4, 5, 8, 4, P.grassBase);
+      px(ctx, 5, 1, 6, 5, P.grassBase);
+      px(ctx, 6, 2, 4, 2, P.grassLight);
+      cache.tiles.tree = c;
+    }
+
+    // Rocher
+    {
+      const { c, ctx } = createCanvas(16, 16);
+      px(ctx, 3, 11, 10, 3, P.shadow);
+      px(ctx, 3, 5, 10, 7, P.outline);
+      px(ctx, 4, 4, 8, 9, P.outline);
+      px(ctx, 4, 5, 8, 7, P.cobbleDark);
+      px(ctx, 5, 5, 6, 4, P.cobbleBase);
+      px(ctx, 5, 5, 3, 2, P.cobbleLight);
+      cache.tiles.rock = c;
+    }
+
+    // Mur en pierre (barricade village)
+    {
+      const { c, ctx } = createCanvas(TILE, TILE);
+      px(ctx, 0, 3, 16, 11, P.outline);
+      px(ctx, 1, 4, 14, 9, P.stoneDark);
+      px(ctx, 1, 4, 14, 4, P.stoneWall);
+      px(ctx, 4, 4, 1, 9, P.outline);
+      px(ctx, 11, 4, 1, 9, P.outline);
+      px(ctx, 1, 8, 14, 1, P.outline);
+      cache.tiles.wall = c;
+    }
+  }
+
+  function buildBuildings() {
+    // Maison médiévale à colombages (48x48 = 3x3 tuiles, style auberge de l'image)
+    function makeHouse(roofCol, roofLight, bannerCol) {
+      const { c, ctx } = createCanvas(48, 48);
+      // Ombre au sol
+      px(ctx, 4, 42, 42, 5, P.shadow);
+      // Murs en plâtre + colombages
+      px(ctx, 4, 22, 40, 22, P.outline);
+      px(ctx, 6, 24, 36, 18, P.plaster);
+      px(ctx, 6, 38, 36, 4, P.plasterShadow);
+      // Poutres colombages
+      px(ctx, 6, 24, 2, 18, P.woodDark);
+      px(ctx, 40, 24, 2, 18, P.woodDark);
+      px(ctx, 18, 24, 2, 18, P.woodDark);
+      px(ctx, 28, 24, 2, 18, P.woodDark);
+      px(ctx, 6, 31, 36, 2, P.woodDark);
+      // Porte en bois
+      px(ctx, 20, 33, 8, 10, P.outline);
+      px(ctx, 21, 34, 6, 9, P.woodBase);
+      px(ctx, 25, 38, 1, 1, P.allyGold);
+      // Fenêtres
+      px(ctx, 9, 34, 6, 5, P.outline);
+      px(ctx, 10, 35, 4, 3, '#72c2e8');
+      px(ctx, 33, 34, 6, 5, P.outline);
+      px(ctx, 34, 35, 4, 3, '#72c2e8');
+      // Toit pentu pixel art
+      for (let i = 0; i < 18; i++) {
+        const inset = Math.max(0, 14 - i);
+        const y = 6 + i;
+        px(ctx, 2 + inset, y, 44 - inset * 2, 1, P.outline);
+        if (i > 1 && i < 17) {
+          px(ctx, 4 + inset, y, 40 - inset * 2, 1, i % 3 === 0 ? roofLight : roofCol);
+        }
+      }
+      // Cheminée
+      px(ctx, 34, 4, 7, 10, P.outline);
+      px(ctx, 35, 5, 5, 8, P.stoneWall);
+      // Bannière d'équipe
+      if (bannerCol) {
+        px(ctx, 10, 25, 5, 8, P.outline);
+        px(ctx, 11, 26, 3, 6, bannerCol);
+        px(ctx, 12, 27, 1, 3, P.allyGold);
+      }
+      return c;
+    }
+
+    cache.buildings.houseAlly = makeHouse(P.roofBrown, P.roofBrownLight, P.allyPrimary);
+    cache.buildings.houseRed = makeHouse(P.roofRed, P.roofRedLight, P.allyPrimary);
+
+    // Fort ennemi (48x48 pierre sombre + bannières rouges)
+    {
+      const { c, ctx } = createCanvas(48, 48);
+      px(ctx, 3, 42, 42, 5, P.shadow);
+      px(ctx, 4, 10, 40, 34, P.outline);
+      px(ctx, 6, 12, 36, 30, P.evilStone);
+      // Créneaux
+      for (let x = 4; x < 44; x += 8) {
+        px(ctx, x, 6, 6, 6, P.outline);
+        px(ctx, x + 1, 7, 4, 5, '#646475');
+      }
+      // Grande porte sombre
+      px(ctx, 17, 26, 14, 17, P.outline);
+      px(ctx, 19, 28, 10, 15, '#2b1b20');
+      px(ctx, 23, 28, 2, 15, P.outline);
+      // Bannières ennemies
+      px(ctx, 9, 18, 6, 12, P.outline);
+      px(ctx, 10, 19, 4, 10, P.evilBanner);
+      px(ctx, 33, 18, 6, 12, P.outline);
+      px(ctx, 34, 19, 4, 10, P.evilBanner);
+      cache.buildings.enemyFort = c;
+    }
+  }
+
+  function buildUnits() {
+    // 1. Fantassin allié (épée + bouclier bleu)
+    const infantryGrid = [
+      '....oooo....',
+      '...oSSSSo...',
+      '...oSffSo...',
+      '....oooo....',
+      '..ooBBBBoo..',
+      '.oCCBBBBBoW.',
+      '.oCgBBBBBoW.',
+      '.oCCBBBBoo..',
+      '..ooBBBBoo..',
+      '...oB..Bo...',
+      '...oo..oo...',
+      '............',
+    ];
+    cache.units.infantry = fromGrid(infantryGrid, {
+      o: P.outline, S: '#cbd5e1', f: '#f5cfa0', B: P.allyPrimary,
+      C: '#475569', g: P.allyGold, W: '#e2e8f0',
+    });
+
+    // 2. Archer allié (capuche + arc)
+    const archerGrid = [
+      '....oooo....',
+      '...oGGGGoo..',
+      '...oGffGo...',
+      '....oooo....',
+      '...oBBBBoo..',
+      '..oGBBBBoW..',
+      '..oGBBBBooW.',
+      '...oBBBBooW.',
+      '...oG..Go...',
+      '...oo..oo...',
+      '............',
+      '............',
+    ];
+    cache.units.archer = fromGrid(archerGrid, {
+      o: P.outline, G: '#2f855a', f: '#f5cfa0', B: P.allyPrimary, W: P.woodLight,
+    });
+
+    // 3. Chevalier monté (14x14)
+    const knightGrid = [
+      '.....oooo.....',
+      '....oSSSSo....',
+      '....oSffSo....',
+      '....oBBBBoo...',
+      '..oooBBBBooW..',
+      '.oHHHBBBBooW..',
+      '.oHHHHHHHHHo..',
+      '.oHHHoHHHHHo..',
+      '..ooo..oooo...',
+      '..oHo..oHo....',
+      '..oo....oo....',
+      '..............',
+    ];
+    cache.units.knight = fromGrid(knightGrid, {
+      o: P.outline, S: '#e2e8f0', f: '#f5cfa0', B: P.allyPrimary,
+      H: '#d9c5a3', W: '#f8fafc',
+    });
+
+    // 4. Mage unique (16x16 avec chapeau pointu et bâton brillant)
+    const mageGrid = [
+      '......oooo......',
+      '.....oPPPPo.....',
+      '....oPPPPPPo....',
+      '..ooPPPPPPPPoo..',
+      '....oPffffPo....',
+      '....oPPPPPoo..oC',
+      '...oPPPPPPPo.oCC',
+      '...oPggPPPPo.oWo',
+      '...oPPPPPPPo.oWo',
+      '...oPPPPPPPo.oWo',
+      '....oP...Po..oWo',
+      '....oo...oo...o.',
+      '................',
+    ];
+    cache.units.mage = fromGrid(mageGrid, {
+      o: P.outline, P: '#5b3cc4', f: '#f5cfa0', g: P.allyGold,
+      C: P.arcaneLight, W: P.woodBase,
+    });
+
+    // 5. FUSION : Chevaliers Runiques (Chevaliers + Mage)
+    const runicKnightGrid = [
+      '.....oooo.....',
+      '....oCCCCo....',
+      '....oCggCo....',
+      '....oPPPPooC..',
+      '..oooPPPPooC..',
+      '.oHHHPPPPooC..',
+      '.oHHHHHHHHHo..',
+      '.oHHHoHHHHHo..',
+      '..ooo..oooo...',
+      '..oHo..oHo....',
+      '..oo....oo....',
+      '..............',
+    ];
+    cache.units.runic_knight = fromGrid(runicKnightGrid, {
+      o: P.outline, C: P.arcaneLight, g: P.allyGold, P: P.arcane, H: '#cbd5e1',
+    });
+
+    // 6. FUSION : Archers Incendiaires (Archers + Mage)
+    const fireArcherGrid = [
+      '....oooo....',
+      '...oRRRRoo..',
+      '...oRffRo...',
+      '....oooo....',
+      '...oRRRRooF.',
+      '..oGRRRRoWF.',
+      '..oGRRRRooW.',
+      '...oRRRRooW.',
+      '...oR..Ro...',
+      '...oo..oo...',
+      '............',
+      '............',
+    ];
+    cache.units.fire_archer = fromGrid(fireArcherGrid, {
+      o: P.outline, R: '#c2410c', G: P.allyGold, f: '#f5cfa0',
+      W: P.woodLight, F: P.fireBright,
+    });
+
+    // 7. FUSION : Garde Royale (Fantassins + Chevaliers)
+    const royalGuardGrid = [
+      '....oooo....',
+      '...oGGGGoo..',
+      '...oGffGo...',
+      '....oooo....',
+      '..ooGGGGoo..',
+      '.oGBBBBBBoW.',
+      '.oGgBBBBBoW.',
+      '.oGBBBBBoo..',
+      '..ooBBBBoo..',
+      '...oG..Go...',
+      '...oo..oo...',
+      '............',
+    ];
+    cache.units.royal_guard = fromGrid(royalGuardGrid, {
+      o: P.outline, G: P.allyGold, f: '#f5cfa0', B: '#1d4ed8',
+      g: '#fef08a', W: '#f8fafc',
+    });
+
+    // DRAGON ALLIÉ (vue du dessus, 24x18 pour le Souffle de Dragon)
+    const dragonGrid = [
+      '..........oooo..........',
+      '.........oRRRRo.........',
+      '........oRRyyRRo........',
+      '..ooo...oRRRRRRo...ooo..',
+      '.oRRRo..oRRggRRo..oRRRo.',
+      'oRRRRRoooRRRRRRoooRRRRRo',
+      'oRRRRRRRRRRRRRRRRRRRRRRo',
+      '.oRRRRRRRRggggRRRRRRRRo.',
+      '..oRRRRRRRRRRRRRRRRRRo..',
+      '...oooRRRRRRRRRRRRooo...',
+      '......oooRRRRRRooo......',
+      '.........oRRRRo.........',
+      '.........oRggRo.........',
+      '..........oRRo..........',
+      '..........oRRo..........',
+      '...........oo...........',
+    ];
+    cache.units.dragon = fromGrid(dragonGrid, {
+      o: P.outline, R: '#dc2626', g: '#f59e0b', y: '#fef08a',
+    }, 2);
+
+    // ENNEMIS : Orque Fantassin
+    const orcGrid = [
+      '....oooo....',
+      '...oGGGGoo..',
+      '...oGrrGo...',
+      '....oooo....',
+      '..ooRRRRoo..',
+      '.oDDRRRRRoW.',
+      '.oDDRRRRRoW.',
+      '..ooRRRRoo..',
+      '...oD..Do...',
+      '...oo..oo...',
+      '............',
+      '............',
+    ];
+    cache.units.orc_infantry = fromGrid(orcGrid, {
+      o: P.outline, G: P.orcSkin, r: '#ff3b3b', R: P.enemyPrimary,
+      D: '#3b3238', W: '#94a3b8',
+    });
+
+    // ENNEMIS : Archer Orque
+    const orcArcherGrid = [
+      '....oooo....',
+      '...oDDDDoo..',
+      '...oGrrGo...',
+      '....oooo....',
+      '...oRRRRoo..',
+      '..oDRRRRoW..',
+      '..oDRRRRooW.',
+      '...oRRRRooW.',
+      '...oD..Do...',
+      '...oo..oo...',
+      '............',
+      '............',
+    ];
+    cache.units.orc_archer = fromGrid(orcArcherGrid, {
+      o: P.outline, G: P.orcSkin, r: '#ff3b3b', R: P.enemyDark,
+      D: '#3b3238', W: P.woodDark,
+    });
+
+    // ENNEMIS : Troll de Siège (18x18 massif)
+    const trollGrid = [
+      '.....oooooo.....',
+      '....oGGGGGGoo...',
+      '...oGGrGGrGGo...',
+      '...oGGGGGGGGoo..',
+      '..ooGGGGGGGGoo..',
+      '.oGGGGDDDDGGGoo.',
+      '.oGGGDDDDDDGGGoW',
+      '.oGGGGDDDDGGGooW',
+      '..oGGGGGGGGGooW.',
+      '..oGGGooooGGGo..',
+      '..oGGGo..oGGGo..',
+      '..oooo....oooo..',
+    ];
+    cache.units.troll = fromGrid(trollGrid, {
+      o: P.outline, G: '#6b7d65', r: '#ff4444', D: '#4a3531', W: P.woodDark,
+    });
+  }
+
+  function init() {
+    buildTiles();
+    buildBuildings();
+    buildUnits();
+  }
+
+  return { init, cache, TILE };
+})();
