@@ -12,6 +12,7 @@
   const elSupply = document.getElementById('stat-supply');
   const elAllies = document.getElementById('stat-allies');
   const elEnemies = document.getElementById('stat-enemies');
+  const elEnemyReserves = document.getElementById('stat-enemy-reserves');
   const elBanner = document.getElementById('banner');
   const elDeployBar = document.getElementById('deploy-bar');
   const elDeployTimerText = document.getElementById('deploy-timer-text');
@@ -82,6 +83,7 @@
   let dragBox = null;
   let isPanning = false;
   let isMinimapDragging = false;
+  let rightDrag = null; // { startX, startY, lastX, lastY, moved } pour rotation 3D clic droit façon Broken Arrow
   let panLast = { x: 0, y: 0 };
   let hudTimer = 0;
   let netSyncTimer = 0;
@@ -254,15 +256,17 @@
       : `${Math.floor(state.roundGoldEarned)}/${effGoldCap}`;
     elGoldCap.classList.toggle('capped', capped);
 
-    const unitCapped = state.roundUnitsCreated >= state.roundUnitCap;
+    const effUnitCap = E.getEffectiveUnitCap();
+    const unitCapped = state.roundUnitsCreated >= effUnitCap;
     elUnitCap.textContent = unitCapped
-      ? `MAX (${state.roundUnitCap})`
-      : `${state.roundUnitsCreated}/${state.roundUnitCap}`;
+      ? `MAX (${effUnitCap})`
+      : `${state.roundUnitsCreated}/${effUnitCap}`;
     elUnitCap.classList.toggle('capped', unitCapped);
 
     elSupply.textContent = `${Math.floor(state.supply)}/${state.maxSupply}`;
     elAllies.textContent = `${allySoldiers} (${allies.length})`;
     elEnemies.textContent = hiddenCount > 0 ? `${visEnemySoldiers} repérés (+?)` : `${visEnemySoldiers} (${visibleEnemies.length})`;
+    elEnemyReserves.textContent = `${state.enemyReserveQueue.length}`;
 
     const isClient = window.Network.net.mode === 'client';
     btnSave.disabled = isClient;
@@ -767,13 +771,19 @@
       }
     }
 
-    if (e.button === 2 && cursorTool) {
-      cursorTool = null;
-      btnRallyPoint.classList.remove('active');
-      refreshHUD(true);
+    // Clic droit : démarre un potentiel glissé de rotation 3D (Broken Arrow) ; si relâché sans glisser -> ordre tactique !
+    if (e.button === 2) {
+      if (cursorTool) {
+        cursorTool = null;
+        btnRallyPoint.classList.remove('active');
+        refreshHUD(true);
+        return;
+      }
+      rightDrag = { startX: sx, startY: sy, lastX: sx, lastY: sy, moved: false };
       return;
     }
 
+    // Si un outil de ciblage est actif (Soutien Intendant, Ralliement ou Ping)
     if (e.button === 0 && cursorTool) {
       const mode = cursorTool.mode;
       if (mode === 'rally') {
@@ -806,70 +816,69 @@
       return;
     }
 
+    if (window.GameEngine.state.activeViewRole === 'commander' && e.button === 0) {
+      dragBox = { x1: sx, y1: sy, x2: sx, y2: sy, shift: e.shiftKey };
+    }
+  });
+
+  function handleRightClickOrder(sx, sy) {
+    const world = window.Renderer.screenToWorld(canvas, sx, sy);
     if (window.GameEngine.state.activeViewRole === 'commander') {
-      if (e.button === 0) {
-        dragBox = { x1: sx, y1: sy, x2: sx, y2: sy, shift: e.shiftKey };
-      } else if (e.button === 2) {
-        const selected = getSelectedAllies();
-        if (selected.length === 0) return;
+      const selected = getSelectedAllies();
+      if (selected.length === 0) return;
 
-        let clickedEnemy = null;
-        let bestDist = 28;
-        for (const reg of window.GameEngine.state.regiments) {
-          if (!reg.alive || reg.team !== 'enemy') continue;
-          const d = Math.hypot(reg.x - world.x, reg.y - world.y);
-          if (d < bestDist) {
-            bestDist = d;
-            clickedEnemy = reg;
-          }
-        }
-
-        // Clic droit sur un bâtiment (allié = Garnison, ennemi = Attaquer / Bombarder !)
-        const clickedBld = window.GameMap.findBuildingAt(world.x, world.y);
-        if (clickedBld) {
-          if (clickedBld.garrisonable && clickedBld.team === 'ally') {
-            const garrisonable = selected.find((r) => r.def.canGarrison);
-            if (garrisonable) {
-              if (window.SoundFX) window.SoundFX.playOrder('defend');
-              dispatchCommand({ type: 'garrison', regId: garrisonable.id, buildingId: clickedBld.id });
-              refreshHUD(true);
-              return;
-            }
-          } else if (clickedBld.team === 'enemy') {
-            if (window.SoundFX) window.SoundFX.playOrder('attack');
-            for (const reg of selected) {
-              dispatchCommand({ type: 'attackBuilding', regId: reg.id, buildingId: clickedBld.id });
-            }
+      const clickedBld = window.GameMap.findBuildingAt(world.x, world.y);
+      if (clickedBld) {
+        if (clickedBld.garrisonable && clickedBld.team === 'ally') {
+          const garrisonable = selected.find((r) => r.def.canGarrison);
+          if (garrisonable) {
+            if (window.SoundFX) window.SoundFX.playOrder('defend');
+            dispatchCommand({ type: 'garrison', regId: garrisonable.id, buildingId: clickedBld.id });
             refreshHUD(true);
             return;
           }
-        }
-
-        if (clickedEnemy) {
+        } else if (clickedBld.team === 'enemy') {
           if (window.SoundFX) window.SoundFX.playOrder('attack');
           for (const reg of selected) {
-            dispatchCommand({ type: 'target', regId: reg.id, targetId: clickedEnemy.id });
+            dispatchCommand({ type: 'attackBuilding', regId: reg.id, buildingId: clickedBld.id });
           }
-        } else {
-          if (window.SoundFX) window.SoundFX.playOrder('move');
-          const count = selected.length;
-          selected.forEach((reg, idx) => {
-            const angle = (idx / Math.max(1, count)) * Math.PI * 2;
-            const spread = count === 1 ? 0 : 20;
-            dispatchCommand({
-              type: 'move',
-              regId: reg.id,
-              x: world.x + Math.cos(angle) * spread,
-              y: world.y + Math.sin(angle) * spread,
-            });
-          });
+          refreshHUD(true);
+          return;
         }
-        refreshHUD(true);
       }
-    } else if (e.button === 2) {
+
+      let clickedEnemy = null;
+      let bestDist = 30;
+      for (const reg of window.GameEngine.state.regiments) {
+        if (!reg.alive || reg.team !== 'enemy') continue;
+        const d = Math.hypot(reg.x - world.x, reg.y - world.y);
+        if (d < bestDist) { bestDist = d; clickedEnemy = reg; }
+      }
+
+      if (clickedEnemy) {
+        if (window.SoundFX) window.SoundFX.playOrder('attack');
+        for (const reg of selected) {
+          dispatchCommand({ type: 'target', regId: reg.id, targetId: clickedEnemy.id });
+        }
+      } else {
+        if (window.SoundFX) window.SoundFX.playOrder('move');
+        const count = selected.length;
+        selected.forEach((reg, idx) => {
+          const angle = (idx / Math.max(1, count)) * Math.PI * 2;
+          const spread = count === 1 ? 0 : 20;
+          dispatchCommand({
+            type: 'move',
+            regId: reg.id,
+            x: world.x + Math.cos(angle) * spread,
+            y: world.y + Math.sin(angle) * spread,
+          });
+        });
+      }
+      refreshHUD(true);
+    } else {
       dispatchCommand({ type: 'setRally', x: world.x, y: world.y });
     }
-  });
+  }
 
   window.addEventListener('mousemove', (e) => {
     const rect = canvas.getBoundingClientRect();
@@ -888,12 +897,33 @@
       return;
     }
 
+    // Rotation & Inclinaison 3D de la caméra (Clic droit glissé façon Broken Arrow)
+    if (rightDrag) {
+      const dx = sx - rightDrag.lastX;
+      const dy = sy - rightDrag.lastY;
+      if (Math.hypot(sx - rightDrag.startX, sy - rightDrag.startY) > 6) {
+        rightDrag.moved = true;
+      }
+      if (rightDrag.moved) {
+        window.Renderer.camera.yaw += dx * 0.008;
+        window.Renderer.camera.pitch = Math.max(
+          window.Renderer.camera.minPitch,
+          Math.min(window.Renderer.camera.maxPitch, window.Renderer.camera.pitch + dy * 0.003)
+        );
+      }
+      rightDrag.lastX = sx;
+      rightDrag.lastY = sy;
+      return;
+    }
+
     if (isPanning) {
-      // Déplacement caméra aligné avec la vue isométrique
-      const dIsoX = -(sx - panLast.x) / window.Renderer.camera.zoom;
-      const dIsoY = -(sy - panLast.y) / window.Renderer.camera.zoom;
-      window.Renderer.camera.x += (dIsoX / 0.9 + dIsoY / 0.45) * 0.5;
-      window.Renderer.camera.y += (dIsoY / 0.45 - dIsoX / 0.9) * 0.5;
+      const cam = window.Renderer.camera;
+      const dRx = -(sx - panLast.x) / cam.zoom;
+      const dRy = -(sy - panLast.y) / (cam.pitch * cam.zoom);
+      const cY = Math.cos(cam.yaw);
+      const sY = Math.sin(cam.yaw);
+      cam.x += dRx * cY + dRy * sY;
+      cam.y += -dRx * sY + dRy * cY;
       panLast = { x: sx, y: sy };
       return;
     }
@@ -905,6 +935,17 @@
   });
 
   window.addEventListener('mouseup', (e) => {
+    if (e.button === 2 && rightDrag) {
+      const wasDrag = rightDrag.moved;
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      rightDrag = null;
+      if (!wasDrag) {
+        handleRightClickOrder(sx, sy);
+      }
+      return;
+    }
     if (e.button === 0 && isMinimapDragging) {
       isMinimapDragging = false;
       return;
@@ -986,6 +1027,10 @@
       if (e.code === 'Digit1' || e.code === 'Numpad1') applyStanceToSelected('attack');
       if (e.code === 'Digit2' || e.code === 'Numpad2') applyStanceToSelected('defend');
       if (e.code === 'Digit3' || e.code === 'Numpad3') applyStanceToSelected('retreat');
+    }
+    if (e.code === 'KeyC' && !lobbyOpen) {
+      window.Renderer.camera.yaw = Math.PI / 4;
+      window.Renderer.camera.pitch = 0.52;
     }
     if (e.code === 'Space' && !lobbyOpen) {
       e.preventDefault();
@@ -1085,8 +1130,9 @@
     lastTs = ts;
 
     if (!lobbyOpen) {
-      // Déplacement caméra aligné en isométrique (Haut = haut de l'écran, Droite = droite de l'écran)
-      const camSpeed = (220 / window.Renderer.camera.zoom) * dt;
+      // Déplacement caméra parfaitement aligné avec l'angle yaw actuel de la caméra 3D !
+      const cam = window.Renderer.camera;
+      const camSpeed = (240 / cam.zoom) * dt;
       let moveRight = 0;
       let moveDown = 0;
       if (keys.KeyW || keys.ArrowUp) moveDown -= 1;
@@ -1094,8 +1140,12 @@
       if (keys.KeyA || keys.ArrowLeft) moveRight -= 1;
       if (keys.KeyD || keys.ArrowRight) moveRight += 1;
       if (moveRight !== 0 || moveDown !== 0) {
-        window.Renderer.camera.x += (moveRight * 0.7 + moveDown * 1.1) * camSpeed;
-        window.Renderer.camera.y += (moveDown * 1.1 - moveRight * 0.7) * camSpeed;
+        const cY = Math.cos(cam.yaw);
+        const sY = Math.sin(cam.yaw);
+        const rx = moveRight * camSpeed;
+        const ry = (moveDown * camSpeed) / cam.pitch;
+        cam.x += rx * cY + ry * sY;
+        cam.y += -rx * sY + ry * cY;
       }
     }
 

@@ -42,8 +42,8 @@ window.GameEngine = (function () {
   let nextSoldierId = 1;
   let nextBacklaneId = 1;
 
-  // Emplacement du Portail sur la carte Front (place du village allié)
-  const FRONT_PORTAL = { x: 11 * 16, y: 21 * 16 };
+  // Emplacement du Portail sur la carte Front (place du village allié — 92x56)
+  const FRONT_PORTAL = { x: 13 * 16, y: 27 * 16 };
 
   const state = {
     regiments: [],
@@ -67,12 +67,14 @@ window.GameEngine = (function () {
     stewardPlayer: 2,
     activeViewRole: 'commander',
 
-    // Économie & Logistique (Caps resserrés par manche : Or + Unités)
+    // Économie & Logistique (Caps resserrés par manche : Or + Unités + Réserves ennemies)
     gold: 160,
     roundGoldEarned: 0,
     roundGoldCap: 350,
     roundUnitsCreated: 0,
     roundUnitCap: 3,
+    enemyReserveQueue: [], // types d'unités ennemies restant à générer cette manche
+    enemySpawnTimer: 14,
     supply: 60,
     maxSupply: 100,
     upgrades: {
@@ -116,12 +118,27 @@ window.GameEngine = (function () {
       }
     }
     const advMineHeld = state.capturePoints.some((cp) => cp.id === 'adv_mine' && cp.owner === 'ally');
-    return Math.round((2.5 + mineIncome + state.upgrades.economy * 3.0 + (advMineHeld ? 2.0 : 0)) * 10) / 10;
+    const neMineHeld = state.capturePoints.some((cp) => cp.id === 'mine_ne' && cp.owner === 'ally');
+    return Math.round((2.5 + mineIncome + state.upgrades.economy * 3.0 + (advMineHeld ? 2.0 : 0) + (neMineHeld ? 2.0 : 0)) * 10) / 10;
   }
 
   function getEffectiveGoldCap() {
     const advMineHeld = state.capturePoints.some((cp) => cp.id === 'adv_mine' && cp.owner === 'ally');
-    return state.roundGoldCap + (advMineHeld ? 100 : 0);
+    const neMineHeld = state.capturePoints.some((cp) => cp.id === 'mine_ne' && cp.owner === 'ally');
+    return state.roundGoldCap + (advMineHeld ? 100 : 0) + (neMineHeld ? 80 : 0);
+  }
+
+  function getEffectiveUnitCap() {
+    const bridgeHeld = state.capturePoints.some((cp) => cp.id === 'bridge_garrison' && cp.owner === 'ally');
+    return state.roundUnitCap + (bridgeHeld ? 1 : 0);
+  }
+
+  function getRegimentEffectiveRange(reg) {
+    if (!reg || !reg.def) return 0;
+    const pMods = reg.team === 'ally' ? getUnitPassiveMods(reg.typeId) : { rangeMult: 1 };
+    const elev = window.GameMap.getElevationWorld(reg.x, reg.y);
+    const garrisonMult = reg.garrisonId ? 1.25 : 1.0;
+    return reg.def.range * pMods.rangeMult * garrisonMult * (elev > 0 ? 1 + elev * 0.22 : 1);
   }
 
   function addGoldWithCap(amount) {
@@ -201,7 +218,8 @@ window.GameEngine = (function () {
 
   function getSupplyIncomePerSec() {
     const altarHeld = state.capturePoints.some((cp) => cp.id === 'arcane_altar' && cp.owner === 'ally');
-    return 3.5 + (altarHeld ? 2.0 : 0);
+    const seTowerHeld = state.capturePoints.some((cp) => cp.id === 'watchtower_se' && cp.owner === 'ally');
+    return 3.5 + (altarHeld ? 2.0 : 0) + (seTowerHeld ? 1.0 : 0);
   }
 
   function getUpgradeCost(upgId) {
@@ -366,14 +384,14 @@ window.GameEngine = (function () {
     window.GameMap.resetBuildingsHp();
 
     const T = window.GameMap.TILE;
-    state.rallyPoint = { x: 24 * T, y: 21 * T };
+    state.rallyPoint = { x: 30 * T, y: 27 * T };
 
-    // Garnison alliée de départ (moins nombreuse mais plus précieuse !)
-    createRegiment('infantry', 24 * T, 20.5 * T, 'defend');
-    createRegiment('pikeman', 24 * T, 33 * T, 'defend');
-    createRegiment('archer', 25 * T, 8 * T, 'defend');
-    createRegiment('knight', 18 * T, 21.5 * T, 'attack');
-    createRegiment('mage', 16 * T, 19.5 * T, 'defend');
+    // Garnison alliée de départ (Grande Vallée 92x56)
+    createRegiment('infantry', 30 * T, 26.5 * T, 'defend');
+    createRegiment('pikeman', 30 * T, 42 * T, 'defend');
+    createRegiment('archer', 29 * T, 9 * T, 'defend');
+    createRegiment('knight', 22 * T, 27 * T, 'attack');
+    createRegiment('mage', 20 * T, 25 * T, 'defend');
 
     window.GameMap.resetFog();
     spawnRoundEnemies(1);
@@ -392,63 +410,62 @@ window.GameEngine = (function () {
     showBanner(`⚔️ Manche ${state.round} / ${state.maxRounds} — L'ennemi passe à l'offensive !`, 3.5);
   }
 
-  // Stratégie IA de prise de position : archers sur collines, escouade sur Points Stratégiques, assaut coordonné !
-  function assignEnemyPositioningAI() {
+  // Stratégie IA de prise de position sur la grande carte 92x56 :
+  function assignEnemyUnitOrder(reg, idx = 0) {
     const T = window.GameMap.TILE;
     const flankY = pickSmartBridgeTargetY();
-    const enemies = state.regiments.filter((r) => r.alive && r.team === 'enemy');
     const hillSpots = [
-      { x: 46 * T, y: 18 * T }, // Colline centrale Est
-      { x: 47 * T, y: 33 * T }, // Colline Sud-Est
-      { x: 48 * T, y: 6.5 * T }, // Colline Nord-Est
+      { x: 58 * T, y: 23 * T },
+      { x: 60 * T, y: 43 * T },
+      { x: 60 * T, y: 7 * T },
     ];
-    let hillIdx = 0;
-    let capturerAssigned = 0;
-
-    for (const reg of enemies) {
-      if (reg.typeId === 'orc_archer') {
-        // Les archers ennemis prennent systématiquement les hauteurs dominantes !
-        const spot = hillSpots[hillIdx % hillSpots.length];
-        hillIdx++;
-        reg.stance = 'defend';
-        issueMoveOrder(reg, spot.x, spot.y, true);
-      } else if (reg.typeId === 'orc_infantry' && capturerAssigned < 2) {
-        // Envoie des escouades prendre l'Autel Arcanique puis la Mine Avancée Sud !
-        const targetCp = state.capturePoints[capturerAssigned === 0 ? 1 : 2];
-        capturerAssigned++;
-        reg.stance = 'attack';
-        if (targetCp) issueMoveOrder(reg, targetCp.x, targetCp.y, true);
-      } else if (reg.def.isBoss || reg.typeId === 'troll') {
-        // Boss et Trolls foncent vers le pont le moins défendu ou le pont central
-        reg.stance = 'attack';
-        issueMoveOrder(reg, 25 * T, reg.def.isBoss ? 21 * T : flankY, true);
-      } else {
-        reg.stance = 'attack';
-        issueMoveOrder(reg, 26 * T, flankY, true);
-      }
+    if (reg.typeId === 'orc_archer') {
+      const spot = hillSpots[idx % hillSpots.length];
+      reg.stance = 'defend';
+      issueMoveOrder(reg, spot.x, spot.y, true);
+    } else if (reg.typeId === 'orc_infantry' && idx % 2 === 0 && state.capturePoints.length > 0) {
+      const unowned = state.capturePoints.filter((cp) => cp.owner !== 'enemy');
+      const targetCp = unowned[idx % Math.max(1, unowned.length)] || state.capturePoints[2];
+      reg.stance = 'attack';
+      if (targetCp) issueMoveOrder(reg, targetCp.x, targetCp.y, true);
+    } else if (reg.def.isBoss || reg.typeId === 'troll') {
+      reg.stance = 'attack';
+      issueMoveOrder(reg, 30 * T, reg.def.isBoss ? 27 * T : flankY, true);
+    } else {
+      reg.stance = 'attack';
+      issueMoveOrder(reg, 31 * T, flankY, true);
     }
+  }
+
+  function assignEnemyPositioningAI() {
+    const enemies = state.regiments.filter((r) => r.alive && r.team === 'enemy');
+    enemies.forEach((reg, idx) => assignEnemyUnitOrder(reg, idx));
   }
 
   function spawnRoundEnemies(roundNum) {
     const T = window.GameMap.TILE;
     state.round = roundNum;
+    state.enemySpawnTimer = 14;
 
     if (roundNum === 1) {
-      createRegiment('orc_infantry', 56 * T, 20 * T, 'defend');
-      createRegiment('orc_archer', 55 * T, 17 * T, 'defend');
-      createRegiment('orc_infantry', 56 * T, 31 * T, 'defend');
+      createRegiment('orc_infantry', 72 * T, 27 * T, 'defend');
+      createRegiment('orc_archer', 71 * T, 22 * T, 'defend');
+      createRegiment('orc_infantry', 72 * T, 42 * T, 'defend');
+      state.enemyReserveQueue = ['orc_infantry', 'orc_archer', 'orc_infantry'];
     } else if (roundNum === 2) {
-      createRegiment('orc_infantry', 57 * T, 20.5 * T, 'defend');
-      createRegiment('orc_archer', 55 * T, 17 * T, 'defend');
-      createRegiment('troll', 56 * T, 21.5 * T, 'defend');
-      createRegiment('orc_infantry', 56 * T, 32 * T, 'defend');
-      createRegiment('orc_archer', 55 * T, 33 * T, 'defend');
+      createRegiment('orc_infantry', 74 * T, 26.5 * T, 'defend');
+      createRegiment('orc_archer', 72 * T, 22 * T, 'defend');
+      createRegiment('troll', 73 * T, 28 * T, 'defend');
+      createRegiment('orc_infantry', 73 * T, 42 * T, 'defend');
+      createRegiment('orc_archer', 71 * T, 44 * T, 'defend');
+      state.enemyReserveQueue = ['orc_infantry', 'troll', 'orc_archer', 'orc_infantry', 'troll'];
     } else if (roundNum === 3) {
-      createRegiment('warlord_boss', 59 * T, 21 * T, 'defend');
-      createRegiment('orc_infantry', 57 * T, 12 * T, 'defend');
-      createRegiment('troll', 57 * T, 32 * T, 'defend');
-      createRegiment('orc_infantry', 58 * T, 22.5 * T, 'defend');
-      createRegiment('orc_archer', 55 * T, 18 * T, 'defend');
+      createRegiment('warlord_boss', 76 * T, 27 * T, 'defend');
+      createRegiment('orc_infantry', 74 * T, 14 * T, 'defend');
+      createRegiment('troll', 74 * T, 42 * T, 'defend');
+      createRegiment('orc_infantry', 75 * T, 28.5 * T, 'defend');
+      createRegiment('orc_archer', 72 * T, 23 * T, 'defend');
+      state.enemyReserveQueue = ['orc_infantry', 'orc_archer', 'troll', 'orc_infantry', 'troll', 'orc_infantry'];
     }
   }
 
@@ -485,9 +502,9 @@ window.GameEngine = (function () {
   function pickSmartBridgeTargetY() {
     const T = window.GameMap.TILE;
     const bridges = [
-      { y: 11.5 * T, defenders: 0 },
-      { y: 21 * T, defenders: 0 },
-      { y: 33.5 * T, defenders: 0 },
+      { y: 13.5 * T, defenders: 0 },
+      { y: 27 * T, defenders: 0 },
+      { y: 42.5 * T, defenders: 0 },
     ];
     for (const reg of state.regiments) {
       if (!reg.alive || reg.team !== 'ally') continue;
@@ -1154,8 +1171,8 @@ window.GameEngine = (function () {
       for (const b of state.backlaneBuildings) {
         const def = BDEFS[b.typeId];
         if (!def || !def.produces || !def.interval) continue;
-        // Respecte le Cap d'Unités créées par manche !
-        if (state.roundUnitsCreated >= state.roundUnitCap) continue;
+        // Respecte le Cap d'Unités créées par manche (incluant bonus Avant-Poste Central) !
+        if (state.roundUnitsCreated >= getEffectiveUnitCap()) continue;
         const speedMult = (b.level || 1) > 1 ? 1.3 : 1.0;
         b.progress += dt * speedMult;
         if (b.progress >= def.interval) {
@@ -1197,6 +1214,26 @@ window.GameEngine = (function () {
       for (let i = state.backlaneEffects.length - 1; i >= 0; i--) {
         state.backlaneEffects[i].timer -= dt;
         if (state.backlaneEffects[i].timer <= 0) state.backlaneEffects.splice(i, 1);
+      }
+    }
+
+    // 2b. Renforts ennemis progressifs (jusqu'à épuisement du Cap ennemi de la manche !)
+    if (state.enemyReserveQueue.length > 0) {
+      state.enemySpawnTimer -= dt;
+      if (state.enemySpawnTimer <= 0) {
+        state.enemySpawnTimer = 15;
+        const nextType = state.enemyReserveQueue.shift();
+        const T = window.GameMap.TILE;
+        const standingForts = window.GameMap.buildings.filter((b) => b.team === 'enemy' && !b.destroyed);
+        let sx = 76 * T, sy = 27 * T;
+        if (standingForts.length > 0) {
+          const fort = standingForts[Math.floor(Math.random() * standingForts.length)];
+          sx = (fort.tx - 2) * T;
+          sy = (fort.ty + 1.5) * T;
+        }
+        const reg = createRegiment(nextType, sx, sy, 'attack');
+        assignEnemyUnitOrder(reg, state.enemyReserveQueue.length);
+        showBanner(`📯 Renfort ennemi déployé (${state.enemyReserveQueue.length} en réserve) !`, 2.2);
       }
     }
 
@@ -1664,14 +1701,22 @@ window.GameEngine = (function () {
     // 7b. Mise à jour du Brouillard de guerre & Champ de vision
     window.GameMap.updateFogOfWar(state.regiments, state.activeStrikes, state.capturePoints);
 
-    // 8. Fin de manche / Victoire / Défaite
+    // 8. Fin de manche UNIQUEMENT quand le camp adverse a épuisé son Cap de génération ET toutes ses unités sur la carte !
     const aliveAllies = state.regiments.filter((r) => r.alive && r.team === 'ally').length;
     const aliveEnemies = state.regiments.filter((r) => r.alive && r.team === 'enemy').length;
+    const hasProdBuilding = state.backlaneBuildings.some((b) => {
+      const def = window.Backlane && window.Backlane.BUILDING_DEFS[b.typeId];
+      return def && def.produces;
+    });
+    const alliesCanStillSpawn =
+      state.backlaneUnits.length > 0 ||
+      state.trainingQueue.length > 0 ||
+      (hasProdBuilding && state.roundUnitsCreated < getEffectiveUnitCap());
 
-    if (aliveAllies === 0 && state.trainingQueue.length === 0) {
+    if (aliveAllies === 0 && !alliesCanStillSpawn) {
       state.phase = 'defeat';
       state.outcome = 'defeat';
-    } else if (aliveEnemies === 0) {
+    } else if (aliveEnemies === 0 && state.enemyReserveQueue.length === 0) {
       if (state.round < state.maxRounds) {
         enterRoundTransition();
       } else {
@@ -1795,6 +1840,7 @@ window.GameEngine = (function () {
       gc: state.roundGoldCap,
       uc: state.roundUnitsCreated,
       um: state.roundUnitCap,
+      er: state.enemyReserveQueue.length,
       su: Math.round(state.supply * 10) / 10,
       cps: state.capturePoints.map((c) => ({ id: c.id, o: c.owner, p: Math.round(c.progress) })),
       tg: state.telegraphs.map((t) => ({ x: Math.round(t.x), y: Math.round(t.y), r: t.radius, tm: t.timer, mt: t.maxTimer })),
@@ -1903,6 +1949,9 @@ window.GameEngine = (function () {
     state.roundGoldCap = snap.gc ?? state.roundGoldCap;
     state.roundUnitsCreated = snap.uc ?? state.roundUnitsCreated;
     state.roundUnitCap = snap.um ?? state.roundUnitCap;
+    if (snap.er !== undefined) {
+      state.enemyReserveQueue.length = snap.er;
+    }
     state.supply = snap.su;
     if (snap.cps) {
       for (const sc of snap.cps) {
@@ -1969,6 +2018,8 @@ window.GameEngine = (function () {
     startNextRoundAfterSwitch,
     getGoldIncomePerSec,
     getEffectiveGoldCap,
+    getEffectiveUnitCap,
+    getRegimentEffectiveRange,
     getSupplyIncomePerSec,
     getUpgradeCost,
     getUnitPassiveMods,
