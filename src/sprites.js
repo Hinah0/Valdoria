@@ -886,13 +886,20 @@ window.Sprites = (function () {
     tower_6: 'assets/buildings/tower_6.png',
     tower_7: 'assets/buildings/tower_7.png',
     tower_ruin: 'assets/buildings/tower_ruin.png',
-    kaykit_knight: 'assets/kaykit/knight.png',
-    kaykit_ranger: 'assets/kaykit/ranger.png',
-    kaykit_mage: 'assets/kaykit/mage.png',
-    kaykit_rogue: 'assets/kaykit/rogue.png',
-    kaykit_barbarian: 'assets/kaykit/barbarian.png',
-    kaykit_druid: 'assets/kaykit/druid.png',
-    kaykit_engineer: 'assets/kaykit/engineer.png',
+    pc_oratio: 'assets/champions/oratio.png',
+    pc_oratio_2: 'assets/champions/oratio_2.png',
+    pc_ley: 'assets/champions/ley.png',
+    pc_ley_2: 'assets/champions/ley_2.png',
+    pc_wyvera: 'assets/champions/wyvera.png',
+    pc_wyvera_2: 'assets/champions/wyvera_2.png',
+    pc_glenys: 'assets/champions/glenys.png',
+    pc_glenys_2: 'assets/champions/glenys_2.png',
+    pc_prime: 'assets/champions/prime.png',
+    pc_prime_2: 'assets/champions/prime_2.png',
+    pc_linail: 'assets/champions/linail.png',
+    pc_hex: 'assets/champions/hex.png',
+    pc_ouzo: 'assets/champions/ouzo.png',
+    pc_ouzo_2: 'assets/champions/ouzo_2.png',
   };
 
   function loadExternalSheets() {
@@ -912,45 +919,54 @@ window.Sprites = (function () {
     }
   }
 
-  // Dessine une unité (KayKit Adventurers 3D pour les alliés, Tiny RPG animé pour les monstres ennemis).
+  // Dessine une unité animée (Pixel Champions v3 pour toutes les unités alliées, Tiny RPG animé pour les monstres ennemis).
   function drawAnimatedUnit(ctx, spriteKey, animState, animTime, leftX, topY, dw, dh) {
-    // 1. Unités alliées -> KayKit Adventurers (7 classes distinctes !)
-    const kaykitMap = {
-      infantry: 'kaykit_knight',
-      knight: 'kaykit_knight',
-      royal_guard: 'kaykit_knight',
-      runic_knight: 'kaykit_knight',
-      archer: 'kaykit_ranger',
-      fire_archer: 'kaykit_ranger',
-      mage: 'kaykit_mage',
-      witcher: 'kaykit_rogue',
-      pikeman: 'kaykit_barbarian',
-      steel_phalanx: 'kaykit_barbarian',
-      healer: 'kaykit_druid',
-      trebuchet: 'kaykit_engineer',
-      arcane_trebuchet: 'kaykit_engineer',
+    // 1. Unités alliées -> 8 Champions Pixel Art animés (+ variantes de couleurs pour les fusions !)
+    const championMap = {
+      infantry: { key: 'pc_oratio', style: 'melee' },
+      royal_guard: { key: 'pc_oratio_2', style: 'melee' },
+      archer: { key: 'pc_ley', style: 'ranged' },
+      fire_archer: { key: 'pc_ley_2', style: 'ranged' },
+      pikeman: { key: 'pc_wyvera', style: 'melee' },
+      steel_phalanx: { key: 'pc_wyvera_2', style: 'melee' },
+      knight: { key: 'pc_glenys', style: 'melee' },
+      runic_knight: { key: 'pc_glenys_2', style: 'melee' },
+      mage: { key: 'pc_prime', style: 'magic' },
+      healer: { key: 'pc_linail', style: 'magic' },
+      witcher: { key: 'pc_hex', style: 'magic' },
+      supply_cart: { key: 'pc_ouzo', style: 'melee' },
+      trebuchet: { key: 'pc_ouzo', style: 'ranged' },
+      arcane_trebuchet: { key: 'pc_ouzo_2', style: 'magic' },
     };
-    const kkKey = kaykitMap[spriteKey];
-    if (kkKey && world[kkKey] && world[kkKey].ready) {
-      const img = world[kkKey].img;
-      const isHeavy = spriteKey === 'knight' || spriteKey === 'runic_knight' || spriteKey === 'trebuchet' || spriteKey === 'arcane_trebuchet';
-      const boost = isHeavy ? 1.38 : 1.18;
+    const ch = championMap[spriteKey];
+    if (ch && world[ch.key] && world[ch.key].ready) {
+      const img = world[ch.key].img;
+      let colBase = 0;
+      let row = 0;
+      let fps = 5;
+      if (animState === 'attack') {
+        colBase = 3;
+        row = ch.style === 'ranged' ? 2 : ch.style === 'magic' ? 4 : 0;
+        fps = 9;
+      } else if (animState === 'walk') {
+        colBase = 0;
+        row = 1;
+        fps = 8;
+      }
+      const frame = Math.floor(Math.max(0, animTime) * fps) % 3;
+      const sx = (colBase + frame) * 32;
+      const sy = row * 32;
+      const boost = spriteKey === 'knight' || spriteKey === 'runic_knight' || spriteKey === 'trebuchet' || spriteKey === 'arcane_trebuchet' ? 1.38 : 1.22;
       const w = dw * boost;
       const h = dh * boost;
       const cx = leftX + dw * 0.5;
-      const cy = topY + dh * 0.55;
-      // Animation vive (balancement à la marche, élan à l'attaque)
-      const tilt = animState === 'attack'
-        ? Math.sin(animTime * 16) * 0.16
-        : animState === 'walk'
-          ? Math.sin(animTime * 10) * 0.08
-          : 0;
-      const hop = animState === 'walk' ? Math.abs(Math.sin(animTime * 10)) * (dh * 0.12) : 0;
+      const cy = topY + dh * 0.52;
+      // Les battlers RPG Maker regardent à gauche par défaut -> on les retourne vers la droite !
       ctx.save();
-      ctx.imageSmoothingEnabled = true;
-      ctx.translate(cx, cy - hop);
-      if (tilt !== 0) ctx.rotate(tilt);
-      ctx.drawImage(img, -w * 0.5, -h * 0.58, w, h);
+      ctx.imageSmoothingEnabled = false;
+      ctx.translate(cx, cy);
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, sx, sy, 32, 32, -w * 0.5, -h * 0.52, w, h);
       ctx.restore();
       return true;
     }
