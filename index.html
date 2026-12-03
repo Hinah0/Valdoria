@@ -129,13 +129,16 @@
         </div>
       </div>
 
-      <!-- Écran de Switch entre les manches -->
+      <!-- Écran de Switch + Draft Roguelike entre les manches -->
       <div id="switch-overlay" class="end-overlay hidden">
-        <div class="end-card switch-card">
-          <div class="switch-tag">🔄 INVERSION DES RÔLES</div>
+        <div class="end-card switch-card roguelike-card">
+          <div class="switch-tag">🔄 INVERSION DES RÔLES &amp; CHOIX ROGUELIKE</div>
           <h2 id="switch-title">Manche terminée !</h2>
-          <p id="switch-desc">Vos troupes survivantes se reposent (+30% PV) et la partie a été sauvegardée automatiquement.</p>
           <div id="switch-roles-box" class="switch-roles-box"></div>
+          <div id="roguelike-draft-wrap" class="roguelike-draft-wrap hidden">
+            <div class="draft-header">✨ Choisissez 1 évolution pour votre armée (1 relance disponible par carte)</div>
+            <div id="roguelike-cards" class="roguelike-cards"></div>
+          </div>
           <p id="switch-objective" class="switch-objective"></p>
           <button id="btn-next-round" class="hud-btn accent big">Lancer la manche suivante →</button>
         </div>

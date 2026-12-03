@@ -717,6 +717,91 @@ html, body {
   white-space: nowrap;
 }
 
+/* Draft Roguelike PvE (style Mechabellum / TFT) */
+.roguelike-card {
+  max-width: 780px;
+  width: 94%;
+}
+
+.roguelike-draft-wrap {
+  margin: 10px 0 14px;
+}
+
+.draft-header {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fde68a;
+  margin-bottom: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+
+.roguelike-cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.draft-slot {
+  background: linear-gradient(180deg, #2b2118 0%, #19120c 100%);
+  border: 2px solid #7c5c30;
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: center;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.draft-slot:hover:not(.locked) {
+  transform: translateY(-2px);
+  border-color: var(--gold);
+}
+
+.draft-slot.picked {
+  border-color: #4ade80;
+  background: linear-gradient(180deg, #1b3624 0%, #112116 100%);
+  box-shadow: 0 0 14px rgba(74, 222, 128, 0.35);
+}
+
+.draft-slot.dimmed {
+  opacity: 0.42;
+}
+
+.draft-cat {
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #c89b3c;
+  letter-spacing: 0.8px;
+}
+
+.draft-icon {
+  font-size: 28px;
+  line-height: 1.1;
+}
+
+.draft-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #fff4d2;
+}
+
+.draft-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.35;
+  min-height: 42px;
+}
+
+.draft-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+}
+
 #unit-portrait {
   width: 56px;
   height: 56px;

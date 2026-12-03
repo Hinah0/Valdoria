@@ -646,8 +646,8 @@ window.Renderer = (function () {
       drawGroundCircle(ctx, world.x, world.y, radius || 16, M.getElevationWorld(world.x, world.y), col + '28', col, 2);
     }
 
-    // 11. Météo Pluie / Nuit
-    const roundDef = window.GameEngine.ROUNDS[state.round - 1];
+    // 11. Météo Pluie / Nuit (cyclique en mode Infini !)
+    const roundDef = window.GameEngine.getRoundConfig(state.round);
     if (roundDef && roundDef.weather === 'night') {
       ctx.fillStyle = 'rgba(8, 12, 32, 0.28)';
       ctx.fillRect(0, 0, canvas.width, canvas.height);

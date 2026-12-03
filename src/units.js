@@ -764,10 +764,33 @@ window.UnitDefs = (function () {
     return offsets;
   }
 
+  // 15 Reliques / Évolutions Roguelike (Mode PvE uniquement — Draft entre chaque manche façon Mechabellum / TFT)
+  const ROGUELIKE_CARDS = [
+    // Unités
+    { id: 'rl_eagle_arrows', cat: 'Unité', icon: '🏹', name: 'Flèches d\'Aigle', desc: '+28% Dégâts & +20% Portée à tous les Archers (et Incendiaires)', mod: { archerDmg: 0.28, archerRange: 0.20 } },
+    { id: 'rl_iron_cavalry', cat: 'Unité', icon: '🐴', name: 'Cavalerie d\'Acier', desc: '+30% PV & +25% Dégâts aux Chevaliers (et Runiques)', mod: { knightHp: 0.30, knightDmg: 0.25 } },
+    { id: 'rl_mithril_pikes', cat: 'Unité', icon: '🔱', name: 'Lances de Mithril', desc: '+30% Dégâts & +20% PV aux Piquiers, Fantassins et Phalanges', mod: { infDmg: 0.30, infHp: 0.20 } },
+    { id: 'rl_arcane_mastery', cat: 'Unité', icon: '🔮', name: 'Maîtrise Arcanique', desc: '+35% Dégâts & +30% Rayon d\'explosion aux Mages et Catapultes', mod: { mageDmg: 0.35, splashBonus: 0.30 } },
+    { id: 'rl_siege_engineers', cat: 'Unité', icon: '🪨', name: 'Ingénieurs de Siège', desc: '+25% Cadence & +20% Portée aux Trébuchets et Catapultes', mod: { siegeCadence: 0.25, siegeRange: 0.20 } },
+    { id: 'rl_veteran_army', cat: 'Armée', icon: '⚔️', name: 'Armée de Vétérans', desc: '+18% PV & +15% Dégâts à TOUTES vos unités', mod: { allHp: 0.18, allDmg: 0.15 } },
+    // Bâtiments & Domaine
+    { id: 'rl_royal_foundry', cat: 'Domaine', icon: '🏗️', name: 'Fonderie Royale', desc: 'Tous vos bâtiments du Domaine produisent +25% plus vite', mod: { prodSpeed: 0.25 } },
+    { id: 'rl_deep_veins', cat: 'Économie', icon: '🪙', name: 'Filons Profonds', desc: '+120 au Cap d\'Or chaque manche & +3 Or/sec permanents', mod: { goldCapBonus: 120, goldPerSec: 3 } },
+    { id: 'rl_overcharged_portal', cat: 'Domaine', icon: '🌀', name: 'Portail Surchargé', desc: '+1 au Cap d\'Unités créables à chaque manche !', mod: { unitCapBonus: 1 } },
+    { id: 'rl_stone_garrisons', cat: 'Défense', icon: '🏠', name: 'Garnisons de Pierre', desc: '+40% PV à tous les bâtiments alliés & +20% Portée en garnison', mod: { buildingHp: 0.40, garrisonRange: 0.20 } },
+    // Économie & Soutiens
+    { id: 'rl_war_chest', cat: 'Économie', icon: '💰', name: 'Trésor de Guerre', desc: '+180 Or immédiat (hors cap) & +15% armure globale', mod: { instantGold: 180, allArmor: 0.08 } },
+    { id: 'rl_dragon_pact', cat: 'Soutien', icon: '🐉', name: 'Pacte du Dragon', desc: 'Souffle de Dragon : -35% recharge & +40% dégâts de flammes', mod: { dragonCd: 0.35, dragonDmg: 0.40 } },
+    { id: 'rl_iron_rain', cat: 'Soutien', icon: '🌧️', name: 'Pluie de Fer', desc: 'Volée de Flèches : -30% recharge & +35% dégâts', mod: { volleyCd: 0.30, volleyDmg: 0.35 } },
+    { id: 'rl_war_drums', cat: 'Soutien', icon: '🎺', name: 'Tambours de Guerre', desc: '+2,5 Soutien/sec & régénération du moral doublée', mod: { supplyPerSec: 2.5, moraleRegen: 1.0 } },
+    { id: 'rl_runic_drop', cat: 'Renfort', icon: '✨', name: 'Garde d\'Élite', desc: 'Déploie immédiatement un régiment de Chevaliers Runiques au Portail !', mod: { spawnUnit: 'runic_knight' } },
+  ];
+
   return {
     TYPES,
     UNIT_PASSIVES,
     getPassiveById,
+    ROGUELIKE_CARDS,
     TRAINABLE_IDS,
     FUSION_RECIPES,
     UPGRADES,

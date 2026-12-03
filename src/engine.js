@@ -5,38 +5,40 @@
 // - Soutiens en direct sur le champ de bataille (Volée de flèches, Souffle de Dragon, Cor de ralliement)
 // - Pings tactiques & Sauvegarde / Chargement localStorage
 window.GameEngine = (function () {
-  const { TYPES, UNIT_PASSIVES, getPassiveById, FUSION_RECIPES, UPGRADES, SUPPORTS, STANCES, getFormationOffsets } = window.UnitDefs;
+  const { TYPES, UNIT_PASSIVES, getPassiveById, ROGUELIKE_CARDS, FUSION_RECIPES, UPGRADES, SUPPORTS, STANCES, getFormationOffsets } = window.UnitDefs;
   const SAVE_KEY = 'valdoria_coop_save_v2';
+  const BEST_ROUND_KEY = 'valdoria_best_round_v1';
 
-  const ROUNDS = [
-    {
-      num: 1,
-      title: 'Manche 1 : Tenir les Ponts d\'Osgil',
-      objective: 'Capturez les points stratégiques et repoussez l\'avant-garde orque.',
-      rewardGold: 80,
-      goldCap: 350,
-      unitCap: 3,
-      weather: 'clear',
-    },
-    {
-      num: 2,
-      title: 'Manche 2 : L\'Assaut sous la Pluie',
-      objective: 'Résistez aux Trolls et aux contournements ennemis sous l\'averse.',
-      rewardGold: 110,
-      goldCap: 500,
-      unitCap: 4,
-      weather: 'rain',
-    },
-    {
-      num: 3,
-      title: 'Manche 3 : Le Seigneur de Guerre (Nuit)',
-      objective: 'Vainquez le Boss et sa horde nocturne ! Esquivez ses frappes rouges au sol !',
-      rewardGold: 0,
-      goldCap: 650,
-      unitCap: 5,
-      weather: 'night',
-    },
-  ];
+  function getRoundConfig(roundNum) {
+    const weathers = ['clear', 'rain', 'night'];
+    const weather = weathers[(roundNum - 1) % 3];
+    const isBossRound = roundNum % 3 === 0;
+    const titles = [
+      'Tenir les Ponts d\'Osgil',
+      'L\'Assaut sous la Pluie',
+      'Le Seigneur de Guerre (Nuit)',
+    ];
+    const baseTitle = isBossRound
+      ? `Assaut du Boss — Manche ${roundNum}`
+      : `Manche ${roundNum} : ${titles[(roundNum - 1) % 3]}`;
+    return {
+      num: roundNum,
+      title: baseTitle,
+      objective: isBossRound
+        ? 'Vainquez le Boss et épuisez toutes les réserves ennemies !'
+        : 'Capturez les points stratégiques et épuisez les réserves ennemies.',
+      rewardGold: 80 + (roundNum - 1) * 25,
+      goldCap: 350 + (roundNum - 1) * 140,
+      unitCap: Math.min(8, 3 + Math.floor((roundNum - 1) * 0.65)),
+      weather,
+      isBossRound,
+      enemyHpMult: 1 + (roundNum - 1) * 0.14,
+      enemyDmgMult: 1 + (roundNum - 1) * 0.09,
+    };
+  }
+
+  // Conservé pour compatibilité renderer.js (ROUNDS[round-1] -> remplacé par getRoundConfig)
+  const ROUNDS = [getRoundConfig(1), getRoundConfig(2), getRoundConfig(3)];
 
   let nextRegimentId = 1;
   let nextSoldierId = 1;
@@ -57,15 +59,20 @@ window.GameEngine = (function () {
     paused: false,
     time: 0,
 
-    // Mode de jeu & Progression par manches
-    gameMode: 'coop', // 'coop' | 'pvp'
+    // Mode de jeu & Progression par manches (Infini en PvE !)
+    gameMode: 'coop', // 'coop' (PvE Infini Roguelike) | 'pvp' (3 manches courtes)
     round: 1,
-    maxRounds: 3,
+    maxRounds: 3, // utilisé uniquement en PvP ; en PvE c'est infini !
+    bestRound: Number(localStorage.getItem(BEST_ROUND_KEY) || 1),
     phase: 'deployment', // 'deployment' | 'playing' | 'round_transition' | 'victory' | 'defeat'
     deployTimer: 30,
     commanderPlayer: 1,
     stewardPlayer: 2,
     activeViewRole: 'commander',
+
+    // Roguelike PvE (Reliques actives + Draft entre chaque manche)
+    activeRelics: [], // liste d'IDs de cartes choisies
+    roguelikeDraft: null, // { choices: [id, id, id], rerolled: [false,false,false], pickedIndex: -1 }
 
     // Économie & Logistique (Caps resserrés par manche : Or + Unités + Réserves ennemies)
     gold: 160,
@@ -106,6 +113,96 @@ window.GameEngine = (function () {
     state.bannerTimer = duration;
   }
 
+  function getRelicTotals() {
+    const t = {
+      archerDmg: 0, archerRange: 0, knightHp: 0, knightDmg: 0, infDmg: 0, infHp: 0,
+      mageDmg: 0, splashBonus: 0, siegeCadence: 0, siegeRange: 0, allHp: 0, allDmg: 0,
+      prodSpeed: 0, goldCapBonus: 0, goldPerSec: 0, unitCapBonus: 0, buildingHp: 0,
+      garrisonRange: 0, allArmor: 0, dragonCd: 0, dragonDmg: 0, volleyCd: 0, volleyDmg: 0,
+      supplyPerSec: 0, moraleRegen: 0,
+    };
+    for (const id of state.activeRelics || []) {
+      const card = ROGUELIKE_CARDS.find((c) => c.id === id);
+      if (!card || !card.mod) continue;
+      for (const [k, v] of Object.entries(card.mod)) {
+        if (typeof t[k] === 'number') t[k] += v;
+      }
+    }
+    return t;
+  }
+
+  function generateRoguelikeDraft() {
+    const pool = ROGUELIKE_CARDS.map((c) => c.id);
+    const chosen = [];
+    while (chosen.length < 3 && pool.length > 0) {
+      const idx = Math.floor(Math.random() * pool.length);
+      chosen.push(pool.splice(idx, 1)[0]);
+    }
+    state.roguelikeDraft = {
+      choices: chosen,
+      rerolled: [false, false, false],
+      pickedIndex: -1,
+    };
+  }
+
+  function rerollDraftSlot(slotIndex) {
+    const d = state.roguelikeDraft;
+    if (!d || d.pickedIndex !== -1 || slotIndex < 0 || slotIndex > 2 || d.rerolled[slotIndex]) return false;
+    const candidates = ROGUELIKE_CARDS.map((c) => c.id).filter((id) => !d.choices.includes(id));
+    if (candidates.length === 0) return false;
+    d.choices[slotIndex] = candidates[Math.floor(Math.random() * candidates.length)];
+    d.rerolled[slotIndex] = true;
+    if (window.SoundFX) window.SoundFX.playResearchStart();
+    return true;
+  }
+
+  function pickDraftCard(slotIndex) {
+    const d = state.roguelikeDraft;
+    if (!d || d.pickedIndex !== -1 || slotIndex < 0 || slotIndex > 2) return false;
+    const cardId = d.choices[slotIndex];
+    const card = ROGUELIKE_CARDS.find((c) => c.id === cardId);
+    if (!card) return false;
+
+    d.pickedIndex = slotIndex;
+    state.activeRelics.push(cardId);
+
+    // Effets immédiats à la sélection
+    const m = card.mod || {};
+    if (m.instantGold) state.gold += m.instantGold;
+    if (m.spawnUnit) {
+      const reg = createRegiment(m.spawnUnit, FRONT_PORTAL.x + 18, FRONT_PORTAL.y, 'attack', true);
+      issueMoveOrder(reg, state.rallyPoint.x, state.rallyPoint.y, true);
+    }
+    if (m.buildingHp) {
+      for (const b of window.GameMap.buildings) {
+        if (b.team === 'ally' && !b.destroyed) {
+          const add = Math.round(b.maxHp * m.buildingHp);
+          b.maxHp += add;
+          b.hp += add;
+        }
+      }
+    }
+    if (m.allHp || m.knightHp || m.infHp) {
+      for (const reg of state.regiments) {
+        if (!reg.alive || reg.team !== 'ally') continue;
+        let mult = 1 + (m.allHp || 0);
+        if (m.knightHp && (reg.typeId === 'knight' || reg.typeId === 'runic_knight')) mult += m.knightHp;
+        if (m.infHp && (reg.typeId === 'infantry' || reg.typeId === 'pikeman' || reg.typeId === 'steel_phalanx' || reg.typeId === 'royal_guard')) mult += m.infHp;
+        if (mult > 1) {
+          for (const s of reg.soldiers) {
+            const oldMax = s.maxHp;
+            s.maxHp = Math.round(oldMax * mult);
+            if (s.alive) s.hp += s.maxHp - oldMax;
+          }
+        }
+      }
+    }
+
+    if (window.SoundFX) window.SoundFX.playResearchDone();
+    showBanner(`✨ Relique choisie : ${card.icon} ${card.name} !`, 3.0);
+    return true;
+  }
+
   function getGoldIncomePerSec() {
     let mineIncome = 0;
     const BDEFS = window.Backlane ? window.Backlane.BUILDING_DEFS : {};
@@ -119,26 +216,35 @@ window.GameEngine = (function () {
     }
     const advMineHeld = state.capturePoints.some((cp) => cp.id === 'adv_mine' && cp.owner === 'ally');
     const neMineHeld = state.capturePoints.some((cp) => cp.id === 'mine_ne' && cp.owner === 'ally');
-    return Math.round((2.5 + mineIncome + state.upgrades.economy * 3.0 + (advMineHeld ? 2.0 : 0) + (neMineHeld ? 2.0 : 0)) * 10) / 10;
+    const rl = getRelicTotals();
+    return Math.round((2.5 + mineIncome + state.upgrades.economy * 3.0 + (advMineHeld ? 2.0 : 0) + (neMineHeld ? 2.0 : 0) + rl.goldPerSec) * 10) / 10;
   }
 
   function getEffectiveGoldCap() {
     const advMineHeld = state.capturePoints.some((cp) => cp.id === 'adv_mine' && cp.owner === 'ally');
     const neMineHeld = state.capturePoints.some((cp) => cp.id === 'mine_ne' && cp.owner === 'ally');
-    return state.roundGoldCap + (advMineHeld ? 100 : 0) + (neMineHeld ? 80 : 0);
+    const rl = getRelicTotals();
+    return state.roundGoldCap + (advMineHeld ? 100 : 0) + (neMineHeld ? 80 : 0) + rl.goldCapBonus;
   }
 
   function getEffectiveUnitCap() {
     const bridgeHeld = state.capturePoints.some((cp) => cp.id === 'bridge_garrison' && cp.owner === 'ally');
-    return state.roundUnitCap + (bridgeHeld ? 1 : 0);
+    const rl = getRelicTotals();
+    return state.roundUnitCap + (bridgeHeld ? 1 : 0) + rl.unitCapBonus;
   }
 
   function getRegimentEffectiveRange(reg) {
     if (!reg || !reg.def) return 0;
     const pMods = reg.team === 'ally' ? getUnitPassiveMods(reg.typeId) : { rangeMult: 1 };
+    const rl = reg.team === 'ally' ? getRelicTotals() : { archerRange: 0, siegeRange: 0, garrisonRange: 0 };
+    let relicRangeMult = 1;
+    if (reg.typeId === 'archer' || reg.typeId === 'fire_archer') relicRangeMult += rl.archerRange;
+    if (reg.typeId === 'trebuchet' || reg.typeId === 'arcane_trebuchet') relicRangeMult += rl.siegeRange;
     const elev = window.GameMap.getElevationWorld(reg.x, reg.y);
-    const garrisonMult = reg.garrisonId ? 1.25 : 1.0;
-    return reg.def.range * pMods.rangeMult * garrisonMult * (elev > 0 ? 1 + elev * 0.22 : 1);
+    // Bonus de portée renforcé en hauteur : +30% par niveau de colline !
+    const elevRangeMult = elev > 0 ? 1 + elev * 0.30 : 1.0;
+    const garrisonMult = reg.garrisonId ? (1.25 + rl.garrisonRange) : 1.0;
+    return reg.def.range * pMods.rangeMult * relicRangeMult * garrisonMult * elevRangeMult;
   }
 
   function addGoldWithCap(amount) {
@@ -219,7 +325,7 @@ window.GameEngine = (function () {
   function getSupplyIncomePerSec() {
     const altarHeld = state.capturePoints.some((cp) => cp.id === 'arcane_altar' && cp.owner === 'ally');
     const seTowerHeld = state.capturePoints.some((cp) => cp.id === 'watchtower_se' && cp.owner === 'ally');
-    return 3.5 + (altarHeld ? 2.0 : 0) + (seTowerHeld ? 1.0 : 0);
+    return 3.5 + (altarHeld ? 2.0 : 0) + (seTowerHeld ? 1.0 : 0) + getRelicTotals().supplyPerSec;
   }
 
   function getUpgradeCost(upgId) {
@@ -285,7 +391,17 @@ window.GameEngine = (function () {
     const offsets = getFormationOffsets(def.count, STANCES[stance].formationSpacing);
     const pMods = def.team === 'ally' ? getUnitPassiveMods(typeId) : { hpMult: 1 };
     const forgeHpMult = forgeBuffed ? 1.15 : 1.0;
-    const unitMaxHp = Math.round(def.hp * pMods.hpMult * forgeHpMult);
+    let extraHpMult = 1.0;
+    if (def.team === 'ally') {
+      const rl = getRelicTotals();
+      extraHpMult += rl.allHp;
+      if (typeId === 'knight' || typeId === 'runic_knight') extraHpMult += rl.knightHp;
+      if (typeId === 'infantry' || typeId === 'pikeman' || typeId === 'steel_phalanx' || typeId === 'royal_guard') extraHpMult += rl.infHp;
+    } else {
+      // Scaling infini des PV ennemis en PvE !
+      extraHpMult = getRoundConfig(state.round).enemyHpMult;
+    }
+    const unitMaxHp = Math.round(def.hp * pMods.hpMult * forgeHpMult * extraHpMult);
     const soldiers = [];
 
     for (let i = 0; i < def.count; i++) {
@@ -371,6 +487,8 @@ window.GameEngine = (function () {
     state.upgrades = { economy: 0, weapons: 0, armor: 0 };
     state.unlockedPassives = {};
     state.researchingPassives = [];
+    state.activeRelics = [];
+    state.roguelikeDraft = null;
     state.trainingQueue = [];
     state.backlaneBuildings = [
       { id: nextBacklaneId++, typeId: 'mine', tx: 4, ty: 4, level: 1, progress: 0, interval: 0 }, // Posée sur Filon d'Or !
@@ -445,7 +563,8 @@ window.GameEngine = (function () {
   function spawnRoundEnemies(roundNum) {
     const T = window.GameMap.TILE;
     state.round = roundNum;
-    state.enemySpawnTimer = 14;
+    state.enemySpawnTimer = Math.max(9, 15 - Math.floor(roundNum * 0.7));
+    const cfg = getRoundConfig(roundNum);
 
     if (roundNum === 1) {
       createRegiment('orc_infantry', 72 * T, 27 * T, 'defend');
@@ -459,44 +578,72 @@ window.GameEngine = (function () {
       createRegiment('orc_infantry', 73 * T, 42 * T, 'defend');
       createRegiment('orc_archer', 71 * T, 44 * T, 'defend');
       state.enemyReserveQueue = ['orc_infantry', 'troll', 'orc_archer', 'orc_infantry', 'troll'];
-    } else if (roundNum === 3) {
-      createRegiment('warlord_boss', 76 * T, 27 * T, 'defend');
-      createRegiment('orc_infantry', 74 * T, 14 * T, 'defend');
-      createRegiment('troll', 74 * T, 42 * T, 'defend');
-      createRegiment('orc_infantry', 75 * T, 28.5 * T, 'defend');
-      createRegiment('orc_archer', 72 * T, 23 * T, 'defend');
-      state.enemyReserveQueue = ['orc_infantry', 'orc_archer', 'troll', 'orc_infantry', 'troll', 'orc_infantry'];
+    } else {
+      // Manches 3, 4, 5, 6... ∞ : génération procédurale à difficulté croissante + Boss toutes les 3 manches !
+      if (cfg.isBossRound) {
+        createRegiment('warlord_boss', 76 * T, 27 * T, 'defend');
+      }
+      const trollCount = Math.min(4, 1 + Math.floor(roundNum / 2));
+      const infCount = Math.min(5, 2 + Math.floor(roundNum / 3));
+      const arcCount = Math.min(3, 1 + Math.floor(roundNum / 3));
+
+      for (let i = 0; i < infCount; i++) {
+        createRegiment('orc_infantry', (73 + (i % 3)) * T, (14 + i * 7) * T, 'defend');
+      }
+      for (let i = 0; i < arcCount; i++) {
+        createRegiment('orc_archer', 71 * T, (20 + i * 11) * T, 'defend');
+      }
+      for (let i = 0; i < trollCount; i++) {
+        createRegiment('troll', 75 * T, (18 + i * 9) * T, 'defend');
+      }
+
+      // Réserves progressives croissantes (Cap ennemi de la manche)
+      const reserveTotal = Math.min(12, 4 + roundNum);
+      const pool = ['orc_infantry', 'orc_archer', 'troll', 'orc_infantry'];
+      state.enemyReserveQueue = [];
+      for (let i = 0; i < reserveTotal; i++) {
+        state.enemyReserveQueue.push(pool[i % pool.length]);
+      }
     }
   }
 
-  // Déclenche la fin de manche et prépare le Switch des rôles
+  // Déclenche la fin de manche, met à jour le record, prépare le Switch ET le Draft Roguelike (en PvE !)
   function enterRoundTransition() {
-    const roundDef = ROUNDS[state.round - 1];
+    const roundDef = getRoundConfig(state.round);
     state.gold += roundDef.rewardGold;
 
-    // Soin léger des survivants entre les manches (30% PV)
     for (const reg of state.regiments) {
       if (!reg.alive || reg.team !== 'ally') continue;
       for (const s of reg.soldiers) {
-        if (s.alive) {
-          s.hp = Math.min(s.maxHp, s.hp + s.maxHp * 0.3);
-        }
+        if (s.alive) s.hp = Math.min(s.maxHp, s.hp + s.maxHp * 0.35);
       }
     }
 
-    // Inversion des rôles (LE SWITCH !)
     const prevCmd = state.commanderPlayer;
     state.commanderPlayer = state.stewardPlayer;
     state.stewardPlayer = prevCmd;
 
     state.round += 1;
-    // Nouveaux plafonds d'Or & d'Unités pour la nouvelle manche !
+    if (state.gameMode === 'coop' && state.round > state.bestRound) {
+      state.bestRound = state.round;
+      try { localStorage.setItem(BEST_ROUND_KEY, String(state.bestRound)); } catch {}
+    }
+
+    const nextCfg = getRoundConfig(state.round);
     state.roundGoldEarned = 0;
-    state.roundGoldCap = (ROUNDS[state.round - 1] && ROUNDS[state.round - 1].goldCap) || 650;
+    state.roundGoldCap = nextCfg.goldCap;
     state.roundUnitsCreated = 0;
-    state.roundUnitCap = (ROUNDS[state.round - 1] && ROUNDS[state.round - 1].unitCap) || 5;
+    state.roundUnitCap = nextCfg.unitCap;
+
+    // Draft Roguelike UNIQUEMENT en mode PvE !
+    if (state.gameMode === 'coop') {
+      generateRoguelikeDraft();
+    } else {
+      state.roguelikeDraft = null;
+    }
+
     state.phase = 'round_transition';
-    saveGame(true); // Sauvegarde automatique entre chaque manche
+    saveGame(true);
   }
 
   function pickSmartBridgeTargetY() {
@@ -518,11 +665,16 @@ window.GameEngine = (function () {
 
   function startNextRoundAfterSwitch() {
     if (state.phase !== 'round_transition') return;
+    if (state.gameMode === 'coop' && state.roguelikeDraft && state.roguelikeDraft.pickedIndex === -1) {
+      showBanner('Choisissez 1 évolution Roguelike avant de lancer la manche !', 2.2);
+      return;
+    }
+    state.roguelikeDraft = null;
     state.phase = 'deployment';
     state.deployTimer = 30;
     spawnRoundEnemies(state.round);
     showBanner(
-      `⏳ Manche ${state.round} / ${state.maxRounds} — Déploiement (30s) • J${state.commanderPlayer} Commandant / J${state.stewardPlayer} Intendant`,
+      `⏳ Manche ${state.round} — Déploiement (30s) • J${state.commanderPlayer} Commandant / J${state.stewardPlayer} Intendant`,
       4.5
     );
   }
@@ -612,7 +764,7 @@ window.GameEngine = (function () {
       const living = garrison.soldiers.filter((s) => s.alive);
       if (living.length > 0) {
         const victim = living[Math.floor(Math.random() * living.length)];
-        applyDamage(victim, garrison, rawDamage * 0.45, { isFire: isSiegeOrFire, isSiege: isSiegeOrFire });
+        applyDamage(victim, garrison, rawDamage * 0.45, { isFire: isSiegeOrFire, isSiege: isSiegeOrFire, isBuildingPassThrough: true });
       }
     }
 
@@ -771,8 +923,12 @@ window.GameEngine = (function () {
     const def = SUPPORTS[supportId];
     if (!def || !canUseSupport(supportId)) return false;
 
+    const rl = getRelicTotals();
+    const cdMult =
+      supportId === 'dragon_breath' ? (1 - Math.min(0.6, rl.dragonCd)) :
+      supportId === 'arrow_volley' ? (1 - Math.min(0.55, rl.volleyCd)) : 1;
     state.supply -= def.supplyCost;
-    state.supportCooldowns[supportId] = def.cooldown;
+    state.supportCooldowns[supportId] = Math.round(def.cooldown * cdMult);
 
     if (window.SoundFX) window.SoundFX.playSupport(supportId);
 
@@ -882,11 +1038,23 @@ window.GameEngine = (function () {
 
   function applyDamage(targetSoldier, targetReg, rawDamage, opts = {}) {
     if (!targetSoldier.alive) return;
+
+    // PROTECTION DE GARNISON : le corps-à-corps ne peut PAS blesser directement les soldats dans un bâtiment !
+    // Il frappe le bâtiment pour l'abattre ; seuls les tirs à distance (isRanged) ou la destruction du bâtiment atteignent la garnison !
+    if (targetReg.garrisonId && !opts.isRanged && !opts.isBuildingPassThrough) {
+      const b = window.GameMap.buildings.find((x) => x.id === targetReg.garrisonId && !x.destroyed);
+      if (b) {
+        damageBuilding(b, rawDamage, !!(opts.isSiege || opts.isFire));
+        return;
+      }
+    }
+
     const stance = STANCES[targetReg.stance];
     const forgeArmor = targetReg.team === 'ally' ? state.upgrades.armor * 0.08 : 0;
     const passiveArmor = targetReg.team === 'ally' ? getUnitPassiveMods(targetReg.typeId).armorBonus : 0;
-    const garrisonArmor = targetReg.garrisonId ? 0.5 : 0;
-    const totalArmor = Math.min(0.85, targetReg.def.armor + stance.armorBonus + forgeArmor + passiveArmor + garrisonArmor);
+    const relicArmor = targetReg.team === 'ally' ? getRelicTotals().allArmor : 0;
+    const garrisonArmor = targetReg.garrisonId ? 0.45 : 0;
+    const totalArmor = Math.min(0.85, targetReg.def.armor + stance.armorBonus + forgeArmor + passiveArmor + relicArmor + garrisonArmor);
 
     let mult = 1.0;
     // Vulnérabilité des bâtiments au feu et au siège !
@@ -1173,7 +1341,7 @@ window.GameEngine = (function () {
         if (!def || !def.produces || !def.interval) continue;
         // Respecte le Cap d'Unités créées par manche (incluant bonus Avant-Poste Central) !
         if (state.roundUnitsCreated >= getEffectiveUnitCap()) continue;
-        const speedMult = (b.level || 1) > 1 ? 1.3 : 1.0;
+        const speedMult = ((b.level || 1) > 1 ? 1.3 : 1.0) * (1 + getRelicTotals().prodSpeed);
         b.progress += dt * speedMult;
         if (b.progress >= def.interval) {
           b.progress = 0;
@@ -1577,19 +1745,35 @@ window.GameEngine = (function () {
           s.walkPhase += dt * 10;
         }
 
-        // Bonus topographique + passifs d'unité : portée, dégâts & cadence !
+        // Bonus topographique (+30% portée par niveau de colline !), garnisons & reliques Roguelike
         const myElev = window.GameMap.getElevationWorld(s.x, s.y);
         const targetElev = targetInfo ? window.GameMap.getElevationWorld(targetInfo.soldier.x, targetInfo.soldier.y) : myElev;
         const elevDiff = myElev - targetElev;
-        const garrisonRangeMult = reg.garrisonId ? 1.25 : 1.0;
-        const effectiveRange = reg.def.range * pMods.rangeMult * garrisonRangeMult * (elevDiff > 0 ? 1 + elevDiff * 0.22 : 1);
+        const effectiveRange = getRegimentEffectiveRange(reg);
         const elevDmgMult = elevDiff > 0 ? 1 + elevDiff * 0.15 : elevDiff < 0 ? 0.9 : 1.0;
         const counterMult = targetInfo ? getCounterMultiplier(reg, targetInfo.regiment) : 1.0;
 
-        if (targetInfo && reg.stance !== 'retreat' && !reg.def.isLogistics && targetInfo.dist <= effectiveRange + 3 && s.cooldown <= 0) {
-          s.cooldown = reg.def.attackCooldown * pMods.cooldownMult * (0.9 + Math.random() * 0.2);
+        let relicDmgMult = 1.0;
+        let relicCdMult = 1.0;
+        if (reg.team === 'ally') {
+          const rl = getRelicTotals();
+          relicDmgMult += rl.allDmg;
+          if (reg.typeId === 'archer' || reg.typeId === 'fire_archer') relicDmgMult += rl.archerDmg;
+          if (reg.typeId === 'knight' || reg.typeId === 'runic_knight') relicDmgMult += rl.knightDmg;
+          if (reg.typeId === 'infantry' || reg.typeId === 'pikeman' || reg.typeId === 'steel_phalanx' || reg.typeId === 'royal_guard') relicDmgMult += rl.infDmg;
+          if (reg.typeId === 'mage' || reg.typeId === 'arcane_trebuchet') relicDmgMult += rl.mageDmg;
+          if (reg.typeId === 'trebuchet' || reg.typeId === 'arcane_trebuchet') relicCdMult = 1 / (1 + rl.siegeCadence);
+        } else {
+          relicDmgMult = getRoundConfig(state.round).enemyDmgMult;
+        }
+
+        // En garnison, seules les unités à distance peuvent tirer depuis les fenêtres !
+        const canFireHere = !reg.garrisonId || !!reg.def.projectile;
+
+        if (targetInfo && canFireHere && reg.stance !== 'retreat' && !reg.def.isLogistics && targetInfo.dist <= effectiveRange + 3 && s.cooldown <= 0) {
+          s.cooldown = reg.def.attackCooldown * pMods.cooldownMult * relicCdMult * (0.9 + Math.random() * 0.2);
           s.facing = targetInfo.soldier.x >= s.x ? 1 : -1;
-          const dmg = reg.def.damage * stance.damageMult * buffDmg * forgeDmg * elevDmgMult * pMods.damageMult * counterMult;
+          const dmg = reg.def.damage * stance.damageMult * buffDmg * forgeDmg * elevDmgMult * pMods.damageMult * counterMult * relicDmgMult;
 
           if (reg.def.projectile) {
             state.projectiles.push({
@@ -1642,7 +1826,7 @@ window.GameEngine = (function () {
           const col = p.type === 'fireball' ? '#ff7b29' : p.type === 'boulder' ? '#94a3b8' : p.type === 'arrow' ? '#f8fafc' : '#fb923c';
           applySplashDamage(p.targetX, p.targetY, p.splash, p.damage, p.team, col, p.type === 'boulder' || p.type === 'fireball' || p.type === 'fire_arrow');
         } else if (p.targetSoldier && p.targetSoldier.alive) {
-          applyDamage(p.targetSoldier, p.targetReg, p.damage, { isFire: p.type === 'fire_arrow' });
+          applyDamage(p.targetSoldier, p.targetReg, p.damage, { isFire: p.type === 'fire_arrow', isRanged: true });
         }
         if (p.leavesFire) {
           const fm = p.fireMult || 1;
@@ -1717,7 +1901,8 @@ window.GameEngine = (function () {
       state.phase = 'defeat';
       state.outcome = 'defeat';
     } else if (aliveEnemies === 0 && state.enemyReserveQueue.length === 0) {
-      if (state.round < state.maxRounds) {
+      // En Mode PvE : INFINI ! En Mode PvP : 3 manches max
+      if (state.gameMode === 'coop' || state.round < state.maxRounds) {
         enterRoundTransition();
       } else {
         state.phase = 'victory';
@@ -1797,6 +1982,12 @@ window.GameEngine = (function () {
       case 'skipDeploy':
         launchCombatFromDeployment();
         break;
+      case 'pickDraft':
+        pickDraftCard(cmd.slotIndex);
+        break;
+      case 'rerollDraft':
+        rerollDraftSlot(cmd.slotIndex);
+        break;
       case 'setRally':
         setRallyPoint(cmd.x, cmd.y);
         break;
@@ -1846,6 +2037,8 @@ window.GameEngine = (function () {
       tg: state.telegraphs.map((t) => ({ x: Math.round(t.x), y: Math.round(t.y), r: t.radius, tm: t.timer, mt: t.maxTimer })),
       up: state.upgrades,
       upv: state.unlockedPassives,
+      arl: state.activeRelics,
+      rld: state.roguelikeDraft,
       rpv: state.researchingPassives.map((r) => ({
         passiveId: r.passiveId,
         remaining: Math.round(r.remaining * 10) / 10,
@@ -1962,6 +2155,8 @@ window.GameEngine = (function () {
     state.telegraphs = (snap.tg || []).map((t) => ({ x: t.x, y: t.y, radius: t.r, timer: t.tm, maxTimer: t.mt }));
     state.upgrades = snap.up;
     state.unlockedPassives = snap.upv || {};
+    state.activeRelics = snap.arl || [];
+    state.roguelikeDraft = snap.rld || null;
     state.researchingPassives = snap.rpv || [];
     state.backlaneBuildings = snap.bb || [];
     state.backlaneUnits = snap.bu || [];
@@ -2011,11 +2206,14 @@ window.GameEngine = (function () {
 
   return {
     ROUNDS,
+    getRoundConfig,
     FRONT_PORTAL,
     state,
     resetBattle,
     launchCombatFromDeployment,
     startNextRoundAfterSwitch,
+    pickDraftCard,
+    rerollDraftSlot,
     getGoldIncomePerSec,
     getEffectiveGoldCap,
     getEffectiveUnitCap,

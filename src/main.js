@@ -44,6 +44,8 @@
   const elSwitchOverlay = document.getElementById('switch-overlay');
   const elSwitchTitle = document.getElementById('switch-title');
   const elSwitchRolesBox = document.getElementById('switch-roles-box');
+  const elDraftWrap = document.getElementById('roguelike-draft-wrap');
+  const elDraftCards = document.getElementById('roguelike-cards');
   const elSwitchObjective = document.getElementById('switch-objective');
   const btnNextRound = document.getElementById('btn-next-round');
 
@@ -97,6 +99,7 @@
   let selectedBacklaneBuildingId = null; // pour Améliorer / Vendre un bâtiment existant
 
   let lastRosterSig = '';
+  let lastDraftSig = '';
   let lastPassivesSig = '';
   let lastTrainSig = '';
   let lastUpgradeSig = '';
@@ -245,7 +248,10 @@
     const visEnemySoldiers = visibleEnemies.reduce((acc, r) => acc + E.getRegimentStats(r).aliveCount, 0);
     const hiddenCount = enemies.length - visibleEnemies.length;
 
-    elRoundBadge.textContent = `Manche ${state.round} / ${state.maxRounds}`;
+    elRoundBadge.textContent =
+      state.gameMode === 'coop'
+        ? `Manche ${state.round} ∞ (Record : ${state.bestRound}) • ✨${state.activeRelics.length}`
+        : `PvP Manche ${state.round} / ${state.maxRounds}`;
     const myTag = window.Network.isMultiplayer() ? ` (Vous = J${window.Network.net.localPlayerNum})` : '';
     elRolesBanner.textContent = `J${state.commanderPlayer} : Commandant • J${state.stewardPlayer} : Intendant${myTag}`;
     elGold.textContent = `${Math.floor(state.gold)} (+${E.getGoldIncomePerSec()}/s)`;
@@ -289,7 +295,7 @@
     }
 
     if (state.phase === 'round_transition') {
-      const nextRoundDef = E.ROUNDS[state.round - 1];
+      const nextRoundDef = E.getRoundConfig(state.round);
       elSwitchOverlay.classList.remove('hidden');
       elSwitchTitle.textContent = `Manche ${state.round - 1} remportée !`;
       elSwitchRolesBox.innerHTML = `
@@ -299,10 +305,54 @@
         </div>
         <div class="role-box-item">
           <strong>🏰 Nouvel Intendant</strong>
-          Joueur ${state.stewardPlayer} gère l'économie, les fusions &amp; les soutiens
+          Joueur ${state.stewardPlayer} gère le Domaine, les fusions &amp; les soutiens
         </div>
       `;
       elSwitchObjective.textContent = nextRoundDef ? `${nextRoundDef.title} — ${nextRoundDef.objective}` : '';
+
+      // Draft Roguelike (Mode PvE uniquement : 3 cartes, 1 choix, 1 Roll par carte)
+      if (state.gameMode === 'coop' && state.roguelikeDraft) {
+        elDraftWrap.classList.remove('hidden');
+        const d = state.roguelikeDraft;
+        const dSig = `${d.choices.join(',')}|${d.rerolled.join(',')}|${d.pickedIndex}`;
+        if (force || dSig !== lastDraftSig) {
+          lastDraftSig = dSig;
+          elDraftCards.innerHTML = '';
+          d.choices.forEach((cardId, idx) => {
+            const card = window.UnitDefs.ROGUELIKE_CARDS.find((c) => c.id === cardId);
+            if (!card) return;
+            const isPicked = d.pickedIndex === idx;
+            const isDimmed = d.pickedIndex !== -1 && !isPicked;
+            const slot = document.createElement('div');
+            slot.className = `draft-slot${isPicked ? ' picked' : ''}${isDimmed ? ' dimmed' : ''}${d.pickedIndex !== -1 ? ' locked' : ''}`;
+            slot.innerHTML = `
+              <div class="draft-cat">${card.cat}</div>
+              <div class="draft-icon">${card.icon}</div>
+              <div class="draft-name">${card.name}</div>
+              <div class="draft-desc">${card.desc}</div>
+              <div class="draft-actions">
+                <button class="hud-btn accent btn-pick-card" ${d.pickedIndex !== -1 ? 'disabled' : ''}>${isPicked ? '✅ Choisi' : 'Choisir'}</button>
+                <button class="hud-btn btn-roll-card" ${d.pickedIndex !== -1 || d.rerolled[idx] ? 'disabled' : ''} title="Relancer cette carte (1 fois)">🎲 ${d.rerolled[idx] ? '0' : '1'}</button>
+              </div>
+            `;
+            slot.querySelector('.btn-pick-card').addEventListener('click', () => {
+              dispatchCommand({ type: 'pickDraft', slotIndex: idx });
+              refreshHUD(true);
+            });
+            slot.querySelector('.btn-roll-card').addEventListener('click', () => {
+              dispatchCommand({ type: 'rerollDraft', slotIndex: idx });
+              refreshHUD(true);
+            });
+            elDraftCards.appendChild(slot);
+          });
+        }
+        btnNextRound.disabled = d.pickedIndex === -1;
+        btnNextRound.textContent = d.pickedIndex === -1 ? 'Choisissez 1 carte ci-dessus' : `Lancer la Manche ${state.round} →`;
+      } else {
+        elDraftWrap.classList.add('hidden');
+        btnNextRound.disabled = false;
+        btnNextRound.textContent = `Lancer la Manche ${state.round} →`;
+      }
     } else {
       elSwitchOverlay.classList.add('hidden');
     }
@@ -311,10 +361,10 @@
       elEndOverlay.classList.remove('hidden');
       if (state.outcome === 'victory') {
         elEndTitle.textContent = 'Victoire Totale !';
-        elEndDesc.textContent = 'Vous avez repoussé les 3 manches en alternant vos rôles et sécurisé la vallée d\'Osgil.';
+        elEndDesc.textContent = 'Vous avez remporté la partie !';
       } else {
-        elEndTitle.textContent = 'Défaite...';
-        elEndDesc.textContent = 'Vos forces ont été submergées. Coordonnez les renforts, les fusions et le Souffle de Dragon !';
+        elEndTitle.textContent = `Fin de l'expédition — Manche ${state.round}`;
+        elEndDesc.textContent = `Vous avez tenu jusqu'à la Manche ${state.round} avec ${state.activeRelics.length} relique(s) ! Meilleur record : Manche ${state.bestRound}.`;
       }
       btnEndRestart.disabled = isClient;
     } else {
