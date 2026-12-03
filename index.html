@@ -32,8 +32,12 @@
           <span id="stat-gold" class="stat-value gold">180</span>
         </div>
         <div class="stat-pill" title="Plafond maximum d'Or gagnable pendant cette manche">
-          <span class="stat-label">Cap</span>
-          <span id="stat-gold-cap" class="stat-value gold">0/450</span>
+          <span class="stat-label">Cap Or</span>
+          <span id="stat-gold-cap" class="stat-value gold">0/350</span>
+        </div>
+        <div class="stat-pill" title="Plafond maximum de régiments créables dans le Domaine pendant cette manche">
+          <span class="stat-label">👥 Unités</span>
+          <span id="stat-unit-cap" class="stat-value ally">0/3</span>
         </div>
         <div class="stat-pill" title="Ravitaillement / Arcanes pour les soutiens en direct">
           <span class="stat-label">⚡ Soutien</span>
@@ -108,8 +112,9 @@
 
           <div id="lobby-status" class="lobby-status">Prêt à jouer.</div>
 
-          <div class="lobby-footer">
-            <button id="btn-play-solo" class="hud-btn big">💻 Jouer en Solo (tester les 2 rôles)</button>
+          <div class="lobby-footer" style="gap:10px;">
+            <button id="btn-play-solo" class="hud-btn big">💻 Solo Coop (Tester les 2 rôles)</button>
+            <button id="btn-play-pvp" class="hud-btn accent big">⚔️ Mode PvP Escarmouche</button>
           </div>
         </div>
       </div>
@@ -193,14 +198,15 @@
       <!-- Construction sur la Carte Backlane -->
       <section class="panel">
         <div class="panel-header-row">
-          <span class="panel-title">🏰 Domaine (Construire)</span>
+          <span class="panel-title">🏰 Domaine</span>
           <div style="display:flex;gap:4px;">
-            <button id="btn-steward-map-toggle" class="mini-btn active" title="Basculer entre votre carte Domaine et la carte du Front">🗺️ Voir le Front</button>
-            <button id="btn-rally-point" class="mini-btn" title="Placer le drapeau où marchent les renforts sur le Front">🚩 Ralliement</button>
+            <button id="btn-send-cart" class="mini-btn" title="Envoyer un Chariot de Ravitaillement (55 Or — hors cap unités) qui soigne et remonte le moral">🛒 Chariot (55)</button>
+            <button id="btn-steward-map-toggle" class="mini-btn active" title="Basculer entre votre carte Domaine et la carte du Front">🗺️ Front</button>
+            <button id="btn-rally-point" class="mini-btn" title="Placer le drapeau où marchent les renforts sur le Front">🚩</button>
           </div>
         </div>
         <div id="train-grid" class="build-grid"></div>
-        <div id="train-queue-bar" class="queue-bar">Sélectionnez un bâtiment puis cliquez sur votre carte Domaine.</div>
+        <div id="train-queue-bar" class="queue-bar">Sélectionnez un bâtiment puis cliquez sur le Domaine (ou cliquez un bâtiment existant pour l'améliorer/vendre).</div>
       </section>
 
       <!-- Forge & Fusions -->

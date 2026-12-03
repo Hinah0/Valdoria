@@ -346,6 +346,35 @@ window.Sprites = (function () {
       cache.buildings.bl_mage_tower = c;
     }
 
+    // Forge de Synergie (Backlane — booste les bâtiments adjacents)
+    cache.buildings.bl_forge = makeBacklaneBuilding('#475569', '#64748b', '#ff7b29', (ctx) => {
+      px(ctx, 7, 18, 6, 5, P.outline);
+      px(ctx, 8, 19, 4, 3, '#ff7b29');
+      px(ctx, 9, 19, 2, 2, '#ffe066');
+      px(ctx, 20, 19, 5, 4, P.outline);
+      px(ctx, 21, 20, 3, 2, '#94a3b8');
+    });
+
+    // Atelier de Siège (Trébuchets & Piquiers)
+    cache.buildings.bl_siege = makeBacklaneBuilding('#7c2d12', '#9a3412', P.woodLight, (ctx) => {
+      px(ctx, 7, 17, 18, 2, P.outline);
+      px(ctx, 8, 18, 16, 1, P.woodLight);
+      px(ctx, 21, 19, 5, 5, P.outline);
+      px(ctx, 22, 20, 3, 3, '#94a3b8');
+    });
+
+    // Filon d'Or (tuile 16x16 pour la Backlane)
+    {
+      const { c, ctx } = createCanvas(16, 16);
+      px(ctx, 0, 0, 16, 16, P.grassBase);
+      px(ctx, 2, 3, 12, 10, P.outline);
+      px(ctx, 3, 4, 10, 8, '#6b7280');
+      px(ctx, 4, 5, 3, 3, '#facc15');
+      px(ctx, 9, 7, 3, 3, '#fde047');
+      px(ctx, 6, 9, 2, 2, '#f59e0b');
+      cache.tiles.gold_vein = c;
+    }
+
     // Portail Arcanique (32x32 arche en pierre + vortex)
     {
       const { c, ctx } = createCanvas(32, 32);
@@ -584,6 +613,111 @@ window.Sprites = (function () {
     cache.units.troll = fromGrid(trollGrid, {
       o: P.outline, G: '#6b7d65', r: '#ff4444', D: '#4a3531', W: P.woodDark,
     });
+
+    // NOUVELLES UNITÉS ALLIÉES v0.5.0 :
+    // Piquier (longue lance anti-cavalerie / anti-troll)
+    const pikemanGrid = [
+      '....oooo...W',
+      '...oSSSSo..W',
+      '...oSffSo..W',
+      '....oooo...W',
+      '..ooBBBBoo.W',
+      '..oBBBBBBooW',
+      '..oBgBBBBooW',
+      '...oBBBBoo.W',
+      '...oB..Bo...',
+      '...oo..oo...',
+      '............',
+      '............',
+    ];
+    cache.units.pikeman = fromGrid(pikemanGrid, {
+      o: P.outline, S: '#cbd5e1', f: '#f5cfa0', B: '#1e40af', g: P.allyGold, W: '#e2e8f0',
+    });
+
+    // Trébuchet (engin de siège 18x14)
+    const trebGrid = [
+      '..........oo....',
+      '.........oWWo...',
+      '........oWWo....',
+      '.......oWWo.....',
+      '.....ooWWoo.....',
+      '....oWWWWWWo....',
+      '...oWWooooWWo...',
+      '..oWWo.oo.oWWo..',
+      '.oWWooWWWWooWWo.',
+      '.oWWWWWWWWWWWWo.',
+      '..ooWWooooWWoo..',
+      '..oSSo....oSSo..',
+      '...oo......oo...',
+    ];
+    cache.units.trebuchet = fromGrid(trebGrid, {
+      o: P.outline, W: P.woodBase, S: '#64748b',
+    });
+
+    // Catapulte Arcanique (Fusion Trébuchet + Archimage)
+    cache.units.arcane_trebuchet = fromGrid(trebGrid, {
+      o: P.outline, W: '#6d28d9', S: P.arcaneLight,
+    });
+
+    // Phalange d'Acier (Fusion Fantassins + Piquiers)
+    cache.units.steel_phalanx = fromGrid(pikemanGrid, {
+      o: P.outline, S: '#f8fafc', f: '#f5cfa0', B: '#334155', g: '#38bdf8', W: '#67e8f9',
+    });
+
+    // Sorceleur (Chasseur de monstres — cheveux blancs + double épée)
+    const witcherGrid = [
+      '...oWWWWo...',
+      '..oWffffWo..',
+      '..oWfyyfWo..',
+      '...oooooo...',
+      '.WoDDDDDDoW.',
+      '.WoDgDDDDoW.',
+      '..oDDDDDDo..',
+      '...oDDDDoo..',
+      '...oD..Do...',
+      '...oo..oo...',
+      '............',
+      '............',
+    ];
+    cache.units.witcher = fromGrid(witcherGrid, {
+      o: P.outline, W: '#f1f5f9', f: '#f5cfa0', y: '#facc15', D: '#1f2937', g: '#94a3b8',
+    });
+
+    // Chariot de Ravitaillement (Logistique — soigne & restaure le moral)
+    const cartGrid = [
+      '....oooooo....',
+      '...oCCCCCCo...',
+      '..oCCgCCgCCo..',
+      '..oCCCCCCCCo..',
+      '.ooWWWWWWWWoo.',
+      '.oWWWWWWWWWWo.',
+      '.oWWooWWooWWo.',
+      '..oSo....oSo..',
+      '...o......o...',
+    ];
+    cache.units.supply_cart = fromGrid(cartGrid, {
+      o: P.outline, C: '#fef3c7', g: '#22c55e', W: P.woodBase, S: '#475569',
+    });
+
+    // BOSS MANCHE 3 : Seigneur de Guerre Orque (24x24 massif, couronne & hache)
+    const bossGrid = [
+      '....o..oo..o....',
+      '....oGooooGo....',
+      '...oGGGGGGGGo...',
+      '...oGrrGGrrGo...',
+      '..ooGGGGGGGGoo..',
+      '.oRRGGGGGGGGRRo.',
+      'oRRRDDDDDDDDRRRo',
+      'oRRDDgDDDDgDDRRo',
+      '.oRDDDDDDDDDDRoW',
+      '..oDDDDDDDDDDoWW',
+      '..oDDooooooDDoWW',
+      '..oDDo....oDDoW.',
+      '..ooo......ooo..',
+    ];
+    cache.units.warlord_boss = fromGrid(bossGrid, {
+      o: P.outline, G: '#4d7c0f', r: '#ff2222', R: '#991b1b', D: '#1c1917', g: '#facc15', W: '#cbd5e1',
+    }, 2);
   }
 
   function init() {

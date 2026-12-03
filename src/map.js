@@ -11,7 +11,38 @@ window.GameMap = (function () {
   const blocksVision = []; // true pour forêts denses / bâtiments
   const fog = [];       // 0 = inconnu, 1 = exploré, 2 = visible actuellement
   const props = [];     // { type: 'tree'|'rock'|'wall', tx, ty }
-  const buildings = []; // { type, tx, ty, w, h }
+  const buildings = []; // { id, type, tx, ty, w, h, team }
+
+  // 3 Points Stratégiques à capturer sur le Front
+  const CAPTURE_POINTS_DEF = [
+    {
+      id: 'watchtower',
+      name: 'Tour de Guet Nord',
+      icon: '🗼',
+      tx: 26,
+      ty: 10,
+      radius: 34,
+      desc: 'Donne une large vision permanente au nord',
+    },
+    {
+      id: 'arcane_altar',
+      name: 'Autel Arcanique',
+      icon: '🔮',
+      tx: 38,
+      ty: 20,
+      radius: 34,
+      desc: '+2 Soutien/sec pour l\'Intendant',
+    },
+    {
+      id: 'adv_mine',
+      name: 'Mine Avancée Sud',
+      icon: '⛏️',
+      tx: 32,
+      ty: 31,
+      radius: 34,
+      desc: '+100 au Cap d\'Or de la manche & +2 Or/sec',
+    },
+  ];
 
   function seededRandom(x, y) {
     const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
@@ -153,14 +184,16 @@ window.GameMap = (function () {
 
     // 5. Bâtiments (Village allié + Forts ennemis)
     const buildingSpecs = [
-      { type: 'houseAlly', tx: 5, ty: 12, w: 3, h: 3 },
-      { type: 'houseRed', tx: 10, ty: 12, w: 3, h: 3 },
-      { type: 'houseAlly', tx: 5, ty: 28, w: 3, h: 3 },
-      { type: 'houseRed', tx: 10, ty: 28, w: 3, h: 3 },
+      { id: 'b_house1', type: 'houseAlly', tx: 5, ty: 12, w: 3, h: 3, team: 'ally', garrisonable: true },
+      { id: 'b_house2', type: 'houseRed', tx: 10, ty: 12, w: 3, h: 3, team: 'ally', garrisonable: true },
+      { id: 'b_house3', type: 'houseAlly', tx: 5, ty: 28, w: 3, h: 3, team: 'ally', garrisonable: true },
+      { id: 'b_house4', type: 'houseRed', tx: 10, ty: 28, w: 3, h: 3, team: 'ally', garrisonable: true },
+      // Avant-poste allié proche du pont central (idéal pour retrancher des archers !)
+      { id: 'b_outpost', type: 'houseAlly', tx: 28, ty: 17, w: 3, h: 3, team: 'ally', garrisonable: true },
       // Bastions ennemis à l'est
-      { type: 'enemyFort', tx: 62, ty: 11, w: 3, h: 3 },
-      { type: 'enemyFort', tx: 63, ty: 20, w: 3, h: 3 },
-      { type: 'enemyFort', tx: 62, ty: 31, w: 3, h: 3 },
+      { id: 'b_fort1', type: 'enemyFort', tx: 62, ty: 11, w: 3, h: 3, team: 'enemy', garrisonable: false },
+      { id: 'b_fort2', type: 'enemyFort', tx: 63, ty: 20, w: 3, h: 3, team: 'enemy', garrisonable: false },
+      { id: 'b_fort3', type: 'enemyFort', tx: 62, ty: 31, w: 3, h: 3, team: 'enemy', garrisonable: false },
     ];
 
     for (const b of buildingSpecs) {
@@ -291,7 +324,36 @@ window.GameMap = (function () {
     }
   }
 
-  function updateFogOfWar(regiments, activeStrikes) {
+  function isNearForest(wx, wy) {
+    const tx = Math.floor(wx / TILE);
+    const ty = Math.floor(wy / TILE);
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const nx = tx + dx, ny = ty + dy;
+        if (nx >= 0 && ny >= 0 && nx < WIDTH && ny < HEIGHT && blocksVision[ny][nx]) {
+          // Vérifie que c'est bien un arbre (pas un bâtiment)
+          if (props.some((p) => p.type === 'tree' && p.tx === nx && p.ty === ny)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function findGarrisonBuildingAt(wx, wy) {
+    for (const b of buildings) {
+      if (!b.garrisonable) continue;
+      const x1 = b.tx * TILE - 4;
+      const y1 = b.ty * TILE - 4;
+      const x2 = (b.tx + b.w) * TILE + 4;
+      const y2 = (b.ty + b.h) * TILE + 4;
+      if (wx >= x1 && wx <= x2 && wy >= y1 && wy <= y2) {
+        return b;
+      }
+    }
+    return null;
+  }
+
+  function updateFogOfWar(regiments, activeStrikes, capturePoints) {
     // 1. Les zones visibles (2) repassent en explorées (1)
     for (let y = 0; y < HEIGHT; y++) {
       for (let x = 0; x < WIDTH; x++) {
@@ -301,6 +363,15 @@ window.GameMap = (function () {
 
     // 2. Vision permanente autour du village allié
     revealCircleWithLOS(11, 21, 11, 1);
+
+    // 2b. Vision de la Tour de Guet si capturée par les alliés
+    if (capturePoints) {
+      const wt = capturePoints.find((cp) => cp.id === 'watchtower' && cp.owner === 'ally');
+      if (wt) revealCircleWithLOS(wt.tx, wt.ty, 16, 2);
+    }
+
+    // 2c. Vision nocturne légèrement réduite en Manche 3 (ambiance torches)
+    const nightPenalty = window.GameEngine && window.GameEngine.state.round === 3 ? 0.8 : 1.0;
 
     // 3. Vision de chaque régiment allié (boostée par la hauteur topographique !)
     for (const reg of regiments) {
@@ -312,8 +383,9 @@ window.GameMap = (function () {
       const passiveVision = window.GameEngine && window.GameEngine.getUnitPassiveMods
         ? window.GameEngine.getUnitPassiveMods(reg.typeId).visionBonus
         : 0;
-      const effectiveRadius = baseVision + passiveVision + elev * 3.5; // +3.5 tuiles par niveau de colline !
-      revealCircleWithLOS(tx, ty, effectiveRadius, elev);
+      const garrisonBonus = reg.garrisonId ? 3.5 : 0;
+      const effectiveRadius = (baseVision + passiveVision + garrisonBonus + elev * 3.5) * nightPenalty;
+      revealCircleWithLOS(tx, ty, effectiveRadius, elev + (reg.garrisonId ? 1 : 0));
     }
 
     // 4. Les soutiens aériens (Dragon, Volée) révèlent temporairement la zone survolée
@@ -448,6 +520,7 @@ window.GameMap = (function () {
     WIDTH,
     HEIGHT,
     TILE,
+    CAPTURE_POINTS_DEF,
     grid,
     elevation,
     walkable,
@@ -461,6 +534,8 @@ window.GameMap = (function () {
     getElevationTile,
     getElevationWorld,
     canStepBetween,
+    isNearForest,
+    findGarrisonBuildingAt,
     resetFog,
     updateFogOfWar,
     isVisibleWorld,

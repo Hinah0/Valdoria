@@ -8,6 +8,7 @@
   const elRolesBanner = document.getElementById('roles-banner');
   const elGold = document.getElementById('stat-gold');
   const elGoldCap = document.getElementById('stat-gold-cap');
+  const elUnitCap = document.getElementById('stat-unit-cap');
   const elSupply = document.getElementById('stat-supply');
   const elAllies = document.getElementById('stat-allies');
   const elEnemies = document.getElementById('stat-enemies');
@@ -33,6 +34,7 @@
   const btnJoinRoom = document.getElementById('btn-join-room');
   const elLobbyStatus = document.getElementById('lobby-status');
   const btnPlaySolo = document.getElementById('btn-play-solo');
+  const btnPlayPvp = document.getElementById('btn-play-pvp');
 
   // Overlays
   const elSwitchOverlay = document.getElementById('switch-overlay');
@@ -71,6 +73,7 @@
   const elSupportList = document.getElementById('support-list');
   const btnRallyPoint = document.getElementById('btn-rally-point');
   const btnStewardMapToggle = document.getElementById('btn-steward-map-toggle');
+  const btnSendCart = document.getElementById('btn-send-cart');
 
   const keys = {};
   let dragBox = null;
@@ -85,7 +88,8 @@
   let lastMouseWorld = null;
   let lastMouseScreen = null;
   let stewardMapMode = 'backlane'; // 'backlane' (Domaine) | 'front' (Champ de bataille)
-  let selectedBuildType = null; // 'mine' | 'barracks' | 'archery' | 'stables' | 'mage_tower'
+  let selectedBuildType = null; // 'mine' | 'forge' | 'barracks' | ...
+  let selectedBacklaneBuildingId = null; // pour Améliorer / Vendre un bâtiment existant
 
   let lastRosterSig = '';
   let lastPassivesSig = '';
@@ -240,11 +244,19 @@
     const myTag = window.Network.isMultiplayer() ? ` (Vous = J${window.Network.net.localPlayerNum})` : '';
     elRolesBanner.textContent = `J${state.commanderPlayer} : Commandant • J${state.stewardPlayer} : Intendant${myTag}`;
     elGold.textContent = `${Math.floor(state.gold)} (+${E.getGoldIncomePerSec()}/s)`;
-    const capped = state.roundGoldEarned >= state.roundGoldCap;
+    const effGoldCap = E.getEffectiveGoldCap();
+    const capped = state.roundGoldEarned >= effGoldCap;
     elGoldCap.textContent = capped
-      ? `MAX (${state.roundGoldCap})`
-      : `${Math.floor(state.roundGoldEarned)}/${state.roundGoldCap}`;
+      ? `MAX (${effGoldCap})`
+      : `${Math.floor(state.roundGoldEarned)}/${effGoldCap}`;
     elGoldCap.classList.toggle('capped', capped);
+
+    const unitCapped = state.roundUnitsCreated >= state.roundUnitCap;
+    elUnitCap.textContent = unitCapped
+      ? `MAX (${state.roundUnitCap})`
+      : `${state.roundUnitsCreated}/${state.roundUnitCap}`;
+    elUnitCap.classList.toggle('capped', unitCapped);
+
     elSupply.textContent = `${Math.floor(state.supply)}/${state.maxSupply}`;
     elAllies.textContent = `${allySoldiers} (${allies.length})`;
     elEnemies.textContent = hiddenCount > 0 ? `${visEnemySoldiers} repérés (+?)` : `${visEnemySoldiers} (${visibleEnemies.length})`;
@@ -376,13 +388,17 @@
           elSelectionInfo.innerHTML = `<b>${selected.length} régiments sélectionnés</b> (Chef : ${lead.def.name}) — Clic droit pour les déplacer.`;
         }
 
+        const moralVal = Math.round(lead.morale ?? 100);
         elUnitStatsRow.innerHTML = `
           <span class="stat-chip">⚔️ ${effDmg}</span>
           <span class="stat-chip">🛡️ ${effArmor}%</span>
           <span class="stat-chip">👟 ${effSpeed}</span>
           <span class="stat-chip">🎯 ${effRange}</span>
           <span class="stat-chip">👁️ ${effVis}</span>
-          ${elev > 0 ? `<span class="stat-chip high">▲ Hauteur +${elev}</span>` : ''}
+          <span class="stat-chip">💙 ${moralVal}%</span>
+          ${elev > 0 ? `<span class="stat-chip high">▲ +${elev}</span>` : ''}
+          ${lead.garrisonId ? '<span class="stat-chip high">🏠 Garnison</span>' : ''}
+          ${lead.isStealthed ? '<span class="stat-chip high">🌿 Furtif</span>' : ''}
         `;
 
         const sameStance = selected.every((r) => r.stance === lead.stance) ? lead.stance : null;
@@ -478,11 +494,33 @@
 
       const bCount = state.backlaneBuildings.length;
       const uCount = state.backlaneUnits.length;
-      if (selectedBuildType) {
+      btnSendCart.disabled = state.gold < window.UnitDefs.TYPES.supply_cart.cost;
+
+      const selB = selectedBacklaneBuildingId
+        ? state.backlaneBuildings.find((b) => b.id === selectedBacklaneBuildingId)
+        : null;
+
+      if (selB) {
+        const bDef = BDEFS[selB.typeId];
+        const lvl = selB.level || 1;
+        const canUpg = lvl < 2 && state.gold >= 65;
+        elTrainQueueBar.innerHTML = `
+          <span><b>${bDef.icon} ${bDef.name} (Nv.${lvl})</b></span>
+          <span style="float:right;display:inline-flex;gap:5px;">
+            <button id="btn-upg-b" class="mini-btn" ${canUpg ? '' : 'disabled'}>${lvl >= 2 ? 'MAX' : '⬆️ Nv.2 (65 Or)'}</button>
+            <button id="btn-sell-b" class="mini-btn">💰 Vendre (60%)</button>
+          </span>
+        `;
+        const bUpg = document.getElementById('btn-upg-b');
+        const bSell = document.getElementById('btn-sell-b');
+        if (bUpg) bUpg.onclick = () => { dispatchCommand({ type: 'upgradeBuilding', buildingId: selB.id }); refreshHUD(true); };
+        if (bSell) bSell.onclick = () => { dispatchCommand({ type: 'sellBuilding', buildingId: selB.id }); selectedBacklaneBuildingId = null; refreshHUD(true); };
+      } else if (selectedBuildType) {
         const bDef = BDEFS[selectedBuildType];
-        elTrainQueueBar.textContent = `Placement : ${bDef.icon} ${bDef.name} — Cliquez sur l'herbe du Domaine (Clic droit pour annuler).`;
+        elTrainQueueBar.textContent = `Placement : ${bDef.icon} ${bDef.name} — Cliquez sur le Domaine (Clic droit pour annuler).`;
       } else {
-        elTrainQueueBar.textContent = `Domaine : ${bCount} bâtiment${bCount > 1 ? 's' : ''} • ${uCount} troupe${uCount > 1 ? 's' : ''} en route vers le 🌀 Portail.`;
+        const capInfo = state.roundUnitsCreated >= state.roundUnitCap ? ' • ⚠️ CAP UNITÉS ATTEINT' : '';
+        elTrainQueueBar.textContent = `Domaine : ${bCount} bât. • ${uCount} en route vers 🌀${capInfo}`;
       }
 
       const upgSig = `${Math.floor(state.gold / 10)}:${state.upgrades.economy}:${state.upgrades.weapons}:${state.upgrades.armor}`;
@@ -635,6 +673,18 @@
     elHostCodeBox.classList.add('hidden');
     lobbyOpen = false;
     elLobbyOverlay.classList.add('hidden');
+    window.GameEngine.resetBattle('coop');
+    window.GameEngine.state.paused = false;
+    applyRoleUI('commander');
+    refreshHUD(true);
+  });
+
+  btnPlayPvp.addEventListener('click', () => {
+    window.Network.disconnect();
+    elHostCodeBox.classList.add('hidden');
+    lobbyOpen = false;
+    elLobbyOverlay.classList.add('hidden');
+    window.GameEngine.resetBattle('pvp');
     window.GameEngine.state.paused = false;
     applyRoleUI('commander');
     refreshHUD(true);
@@ -658,18 +708,30 @@
     if (isViewingBacklane()) {
       if (e.button === 2) {
         selectedBuildType = null;
+        selectedBacklaneBuildingId = null;
         refreshHUD(true);
         return;
       }
-      if (e.button === 0 && selectedBuildType) {
+      if (e.button === 0) {
         const tilePos = window.Renderer.screenToBacklaneTile(canvas, sx, sy);
-        if (tilePos) {
+        if (!tilePos) return;
+        if (selectedBuildType) {
           dispatchCommand({
             type: 'placeBuilding',
             typeId: selectedBuildType,
             tx: tilePos.tx,
             ty: tilePos.ty,
           });
+          selectedBacklaneBuildingId = null;
+          refreshHUD(true);
+        } else {
+          // Sélectionne un bâtiment existant pour l'Améliorer ou le Vendre !
+          const BDEFS = window.Backlane.BUILDING_DEFS;
+          const hit = window.GameEngine.state.backlaneBuildings.find((b) => {
+            const d = BDEFS[b.typeId];
+            return d && tilePos.tx >= b.tx && tilePos.tx < b.tx + d.w && tilePos.ty >= b.ty && tilePos.ty < b.ty + d.h;
+          });
+          selectedBacklaneBuildingId = hit ? hit.id : null;
           refreshHUD(true);
         }
       }
@@ -749,6 +811,18 @@
           if (d < bestDist) {
             bestDist = d;
             clickedEnemy = reg;
+          }
+        }
+
+        // Clic droit sur un bâtiment allié retranchable -> met en Garnison !
+        const clickedHouse = window.GameMap.findGarrisonBuildingAt(world.x, world.y);
+        if (clickedHouse) {
+          const garrisonable = selected.find((r) => r.def.canGarrison);
+          if (garrisonable) {
+            if (window.SoundFX) window.SoundFX.playOrder('defend');
+            dispatchCommand({ type: 'garrison', regId: garrisonable.id, buildingId: clickedHouse.id });
+            refreshHUD(true);
+            return;
           }
         }
 
@@ -911,7 +985,12 @@
   btnStewardMapToggle.addEventListener('click', () => {
     stewardMapMode = stewardMapMode === 'backlane' ? 'front' : 'backlane';
     selectedBuildType = null;
+    selectedBacklaneBuildingId = null;
     cursorTool = null;
+    refreshHUD(true);
+  });
+  btnSendCart.addEventListener('click', () => {
+    dispatchCommand({ type: 'sendSupplyCart' });
     refreshHUD(true);
   });
 
@@ -999,7 +1078,7 @@
     }
 
     if (isViewingBacklane()) {
-      window.Renderer.renderBacklane(canvas, ctx, selectedBuildType, lastMouseScreen);
+      window.Renderer.renderBacklane(canvas, ctx, selectedBuildType, lastMouseScreen, selectedBacklaneBuildingId);
     } else {
       window.Renderer.render(canvas, ctx, dragBox, cursorTool);
     }

@@ -252,6 +252,50 @@ window.Renderer = (function () {
       ctx.fillRect(rx + 3, ry - 13, 5, 4);
     }
 
+    // 3c. 3 Points Stratégiques à capturer sur le Front
+    for (const cp of state.capturePoints || []) {
+      const col = cp.owner === 'ally' ? '#3b82f6' : cp.owner === 'enemy' ? '#ef4444' : '#cbd5e1';
+      ctx.fillStyle = col + '24';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(cp.x, cp.y, cp.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Arc de progression de capture
+      if (Math.abs(cp.progress) > 2 && Math.abs(cp.progress) < 100) {
+        ctx.strokeStyle = cp.progress > 0 ? '#60a5fa' : '#f87171';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(cp.x, cp.y, cp.radius + 3, -Math.PI / 2, -Math.PI / 2 + (Math.abs(cp.progress) / 100) * Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = 'rgba(15, 17, 24, 0.85)';
+      ctx.fillRect(cp.x - 32, cp.y - 16, 64, 11);
+      ctx.fillStyle = col;
+      ctx.font = 'bold 6px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${cp.icon} ${cp.name}`, cp.x, cp.y - 8.5);
+    }
+
+    // 3d. Attaques télégraphiées au sol du Boss (cercle rouge qui se remplit -> esquive !)
+    for (const tg of state.telegraphs || []) {
+      const fillRatio = 1 - Math.max(0, tg.timer) / tg.maxTimer;
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(tg.x, tg.y, tg.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.45)';
+      ctx.beginPath();
+      ctx.arc(tg.x, tg.y, tg.radius * fillRatio, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // 4. Chemins d'ordre des régiments alliés sélectionnés
     for (const reg of state.regiments) {
       if (!reg.alive || reg.team !== 'ally' || !reg.selected) continue;
@@ -284,10 +328,10 @@ window.Renderer = (function () {
       ctx.stroke();
     }
 
-    // 5. Soldats triés par Y (les ennemis hors champ de vision sont cachés par le brouillard de guerre !)
+    // 5. Soldats triés par Y (masqués si en garnison ou ennemis dans le brouillard)
     const allSoldiers = [];
     for (const reg of state.regiments) {
-      if (!reg.alive) continue;
+      if (!reg.alive || reg.garrisonId) continue;
       for (const s of reg.soldiers) {
         if (!s.alive) continue;
         if (reg.team === 'enemy' && !M.isVisibleWorld(s.x, s.y)) continue;
@@ -327,6 +371,7 @@ window.Renderer = (function () {
       }
 
       ctx.save();
+      if (reg.isStealthed) ctx.globalAlpha = 0.55; // Effet visuel furtivité en forêt
       ctx.translate(Math.round(s.x), Math.round(s.y - 2 + bob));
       if (s.facing < 0) ctx.scale(-1, 1);
       ctx.drawImage(sprite, -Math.round(w / 2), -Math.round(h / 2));
@@ -340,7 +385,16 @@ window.Renderer = (function () {
     // 6. Projectiles (masqués si hors vision)
     for (const p of state.projectiles) {
       if (!M.isVisibleWorld(p.x, p.y)) continue;
-      if (p.type === 'fireball') {
+      if (p.type === 'boulder') {
+        ctx.fillStyle = '#475569';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#94a3b8';
+        ctx.beginPath();
+        ctx.arc(p.x - 1, p.y - 1, 2, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.type === 'fireball') {
         ctx.fillStyle = '#ff6b1a';
         ctx.beginPath();
         ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
@@ -498,6 +552,41 @@ window.Renderer = (function () {
       ctx.fillStyle = reg.team === 'ally' ? (reg.def.isFused ? '#a78bfa' : '#4ade80') : '#f87171';
       ctx.fillRect(bx, by, Math.max(1, Math.round(barW * hpRatio)), 3);
 
+      // Barre de moral fine sous la barre de vie (si < 95)
+      if ((reg.morale ?? 100) < 95) {
+        ctx.fillStyle = reg.routed ? '#f97316' : '#38bdf8';
+        ctx.fillRect(bx, by + 4, Math.max(1, Math.round(barW * ((reg.morale ?? 100) / 100))), 1.5);
+      }
+
+      // Badge Garnison / Furtivité / Déroute
+      if (reg.garrisonId) {
+        ctx.fillStyle = '#fde68a';
+        ctx.font = 'bold 6px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('🏠 GARNISON', reg.x, by - 4);
+      } else if (reg.routed) {
+        ctx.fillStyle = '#fb923c';
+        ctx.font = 'bold 6px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('⚠️ DÉROUTE', reg.x, by - 4);
+      } else if (reg.isStealthed && reg.team === 'ally') {
+        ctx.fillStyle = '#86efac';
+        ctx.font = 'bold 6px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('🌿 FURTIF', reg.x, by - 4);
+      }
+
+      // Aura de soin du Chariot de Ravitaillement
+      if (reg.def.isLogistics && reg.def.healAuraRadius) {
+        ctx.strokeStyle = 'rgba(74, 222, 128, 0.35)';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(reg.x, reg.y, reg.def.healAuraRadius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
       // Badge posture (alliés) + badge hauteur ▲ si sur colline
       if (reg.team === 'ally') {
         const badgeColor =
@@ -535,7 +624,41 @@ window.Renderer = (function () {
       }
     }
 
+    // 8c. Ambiance Nuit (Manche 3) avec halos chauds de torches autour des alliés et feux
+    const roundDef = window.GameEngine.ROUNDS[state.round - 1];
+    if (roundDef && roundDef.weather === 'night') {
+      ctx.fillStyle = 'rgba(10, 16, 38, 0.32)';
+      ctx.fillRect(viewMinX * T, viewMinY * T, (viewMaxX - viewMinX + 2) * T, (viewMaxY - viewMinY + 2) * T);
+      for (const reg of state.regiments) {
+        if (!reg.alive || reg.team !== 'ally') continue;
+        const grad = ctx.createRadialGradient(reg.x, reg.y, 4, reg.x, reg.y, 46);
+        grad.addColorStop(0, 'rgba(255, 200, 100, 0.22)');
+        grad.addColorStop(1, 'rgba(255, 200, 100, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(reg.x, reg.y, 46, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
     ctx.restore();
+
+    // 8d. Ambiance Pluie animée (Manche 2)
+    if (roundDef && roundDef.weather === 'rain') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(180, 215, 255, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      const tShift = state.time * 380;
+      for (let i = 0; i < 85; i++) {
+        const rx = ((i * 97 + tShift * 0.45) % (canvas.width + 40)) - 20;
+        const ry = ((i * 61 + tShift) % (canvas.height + 40)) - 20;
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(rx - 5, ry + 14);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // 9. Minimap tactique cliquable (en bas à gauche)
     renderMinimap(canvas, ctx);
@@ -635,7 +758,7 @@ window.Renderer = (function () {
     return { tx, ty, wx, wy };
   }
 
-  function renderBacklane(canvas, ctx, buildTypeId, mouseScreen) {
+  function renderBacklane(canvas, ctx, buildTypeId, mouseScreen, selectedBuildingId) {
     const B = window.Backlane;
     const T = B.TILE;
     const state = window.GameEngine.state;
@@ -697,30 +820,44 @@ window.Renderer = (function () {
     ctx.textAlign = 'center';
     ctx.fillText('🌀 PORTAIL VERS LE FRONT', pw.x, pt.y * T - 6);
 
-    // 4. Bâtiments placés par l'Intendant
+    // 4. Bâtiments placés par l'Intendant (synergie Forge ★, Filon d'Or, Niveau 2, Cap Unités)
     const sortedB = [...state.backlaneBuildings].sort((a, b) => a.ty - b.ty);
+    const unitCapped = state.roundUnitsCreated >= state.roundUnitCap;
     for (const b of sortedB) {
       const def = B.BUILDING_DEFS[b.typeId];
       if (!def) continue;
+      if (b.id === selectedBuildingId) {
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(b.tx * T - 2, b.ty * T - 2, def.w * T + 4, def.h * T + 4);
+      }
       const img = buildings[def.sprite];
       if (img) ctx.drawImage(img, b.tx * T, b.ty * T);
 
-      // Barre de progression de génération d'unité ou badge d'or
       const bx = b.tx * T + 2;
       const by = b.ty * T - 6;
+      const hasForge = B.hasAdjacentForge(b, state.backlaneBuildings);
       if (def.produces && def.interval > 0) {
         const ratio = Math.min(1, b.progress / def.interval);
         ctx.fillStyle = 'rgba(15, 17, 24, 0.88)';
         ctx.fillRect(bx - 1, by - 1, 30, 5);
-        ctx.fillStyle = '#60a5fa';
+        ctx.fillStyle = unitCapped ? '#ef4444' : hasForge ? '#facc15' : '#60a5fa';
         ctx.fillRect(bx, by, Math.max(1, Math.round(28 * ratio)), 3);
+        if (hasForge || (b.level || 1) > 1) {
+          ctx.fillStyle = '#fde68a';
+          ctx.font = 'bold 5.5px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(`${hasForge ? '★' : ''}${(b.level || 1) > 1 ? 'Nv2' : ''}`, bx + 14, by - 2);
+        }
       } else if (def.goldPerSec > 0) {
+        const onVein = B.isOnGoldVein(b.tx, b.ty, def.w, def.h);
+        const rate = Math.round((def.goldPerSec * (onVein ? 1.5 : 1) + ((b.level || 1) > 1 ? 1.5 : 0)) * 10) / 10;
         ctx.fillStyle = 'rgba(15, 17, 24, 0.82)';
-        ctx.fillRect(bx, by - 2, 28, 7);
-        ctx.fillStyle = '#facc15';
+        ctx.fillRect(bx - 2, by - 2, 32, 7);
+        ctx.fillStyle = onVein ? '#fde047' : '#facc15';
         ctx.font = 'bold 5.5px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(`+${def.goldPerSec} Or/s`, bx + 14, by + 3.5);
+        ctx.fillText(`+${rate}/s${onVein ? '★' : ''}`, bx + 14, by + 3.5);
       }
     }
 
