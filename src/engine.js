@@ -13,24 +13,31 @@ window.GameEngine = (function () {
       num: 1,
       title: 'Manche 1 : Tenir les Ponts d\'Osgil',
       objective: 'Repoussez l\'avant-garde orque qui tente de franchir la rivière.',
-      rewardGold: 120,
+      rewardGold: 100,
+      goldCap: 450,
     },
     {
       num: 2,
       title: 'Manche 2 : L\'Assaut du Troll',
       objective: 'Résistez au Troll de Siège et aux archers orques sur les deux ponts.',
-      rewardGold: 160,
+      rewardGold: 140,
+      goldCap: 650,
     },
     {
       num: 3,
       title: 'Manche 3 : Briser la Horde',
       objective: 'Anéantissez la vague finale ennemie pour sécuriser la vallée !',
       rewardGold: 0,
+      goldCap: 850,
     },
   ];
 
   let nextRegimentId = 1;
   let nextSoldierId = 1;
+  let nextBacklaneId = 1;
+
+  // Emplacement du Portail sur la carte Front (place du village allié)
+  const FRONT_PORTAL = { x: 11 * 16, y: 21 * 16 };
 
   const state = {
     regiments: [],
@@ -50,8 +57,10 @@ window.GameEngine = (function () {
     stewardPlayer: 2,
     activeViewRole: 'commander', // Pour tester les 2 rôles en solo avant le multi Étape 3
 
-    // Économie & Logistique (Intendant)
-    gold: 160,
+    // Économie & Logistique (Intendant — Domaine Backlane + Cap d'Or par manche)
+    gold: 180,
+    roundGoldEarned: 0,
+    roundGoldCap: 450,
     supply: 60,
     maxSupply: 100,
     upgrades: {
@@ -61,8 +70,11 @@ window.GameEngine = (function () {
     },
     unlockedPassives: {},
     researchingPassives: [], // [{ passiveId, remaining, duration }]
-    trainingQueue: [], // [{ typeId, remaining, duration }]
-    rallyPoint: { x: 17 * 16, y: 12.5 * 16 },
+    trainingQueue: [], // conservé pour compatibilité
+    backlaneBuildings: [], // [{ id, typeId, tx, ty, progress, interval }]
+    backlaneUnits: [], // [{ id, typeId, x, y, walkPhase }]
+    backlaneEffects: [], // flashs de portail côté Backlane
+    rallyPoint: { x: 24 * 16, y: 21 * 16 },
     supportCooldowns: {
       arrow_volley: 0,
       dragon_breath: 0,
@@ -81,7 +93,43 @@ window.GameEngine = (function () {
   }
 
   function getGoldIncomePerSec() {
-    return 6 + state.upgrades.economy * 4;
+    let mineIncome = 0;
+    const BDEFS = window.Backlane ? window.Backlane.BUILDING_DEFS : {};
+    for (const b of state.backlaneBuildings) {
+      const def = BDEFS[b.typeId];
+      if (def && def.goldPerSec) mineIncome += def.goldPerSec;
+    }
+    return Math.round((3 + mineIncome + state.upgrades.economy * 3.5) * 10) / 10;
+  }
+
+  function addGoldWithCap(amount) {
+    if (amount <= 0) return 0;
+    const remaining = Math.max(0, state.roundGoldCap - state.roundGoldEarned);
+    const actual = Math.min(amount, remaining);
+    state.gold += actual;
+    state.roundGoldEarned += actual;
+    return actual;
+  }
+
+  function placeBacklaneBuilding(typeId, tx, ty) {
+    if (!window.Backlane) return false;
+    const def = window.Backlane.BUILDING_DEFS[typeId];
+    if (!def) return false;
+    if (state.gold < def.cost) return false;
+    if (!window.Backlane.canPlaceBuilding(typeId, tx, ty, state.backlaneBuildings)) return false;
+
+    state.gold -= def.cost;
+    state.backlaneBuildings.push({
+      id: nextBacklaneId++,
+      typeId,
+      tx,
+      ty,
+      progress: 0,
+      interval: def.interval || 0,
+    });
+    if (window.SoundFX) window.SoundFX.playResearchStart();
+    showBanner(`🏗️ ${def.name} construit dans le Domaine !`, 2.2);
+    return true;
   }
 
   function getSupplyIncomePerSec() {
@@ -205,12 +253,19 @@ window.GameEngine = (function () {
     state.commanderPlayer = 1;
     state.stewardPlayer = 2;
     state.activeViewRole = 'commander';
-    state.gold = 160;
+    state.gold = 180;
+    state.roundGoldEarned = 0;
+    state.roundGoldCap = ROUNDS[0].goldCap;
     state.supply = 65;
     state.upgrades = { economy: 0, weapons: 0, armor: 0 };
     state.unlockedPassives = {};
     state.researchingPassives = [];
     state.trainingQueue = [];
+    state.backlaneBuildings = [
+      { id: nextBacklaneId++, typeId: 'mine', tx: 6, ty: 7, progress: 0, interval: 0 },
+    ];
+    state.backlaneUnits = [];
+    state.backlaneEffects = [];
     state.supportCooldowns = { arrow_volley: 0, dragon_breath: 0, rally_horn: 0 };
     state.outcome = null;
 
@@ -291,6 +346,9 @@ window.GameEngine = (function () {
     state.stewardPlayer = prevCmd;
 
     state.round += 1;
+    // Nouveau plafond d'Or pour la nouvelle manche !
+    state.roundGoldEarned = 0;
+    state.roundGoldCap = (ROUNDS[state.round - 1] && ROUNDS[state.round - 1].goldCap) || 850;
     state.phase = 'round_transition';
     saveGame(true); // Sauvegarde automatique entre chaque manche
   }
@@ -603,10 +661,14 @@ window.GameEngine = (function () {
         commanderPlayer: state.commanderPlayer,
         stewardPlayer: state.stewardPlayer,
         gold: state.gold,
+        roundGoldEarned: state.roundGoldEarned,
+        roundGoldCap: state.roundGoldCap,
         supply: state.supply,
         upgrades: { ...state.upgrades },
         unlockedPassives: { ...state.unlockedPassives },
         researchingPassives: state.researchingPassives.map((r) => ({ ...r })),
+        backlaneBuildings: state.backlaneBuildings.map((b) => ({ ...b })),
+        backlaneUnits: state.backlaneUnits.map((u) => ({ ...u })),
         rallyPoint: { ...state.rallyPoint },
         trainingQueue: state.trainingQueue.map((q) => ({ ...q })),
         supportCooldowns: { ...state.supportCooldowns },
@@ -666,11 +728,16 @@ window.GameEngine = (function () {
       state.phase = data.phase || 'playing';
       state.commanderPlayer = data.commanderPlayer || 1;
       state.stewardPlayer = data.stewardPlayer || 2;
-      state.gold = data.gold ?? 150;
+      state.gold = data.gold ?? 180;
+      state.roundGoldEarned = data.roundGoldEarned ?? 0;
+      state.roundGoldCap = data.roundGoldCap ?? ((ROUNDS[state.round - 1] && ROUNDS[state.round - 1].goldCap) || 450);
       state.supply = data.supply ?? 50;
       state.upgrades = { economy: 0, weapons: 0, armor: 0, ...(data.upgrades || {}) };
       state.unlockedPassives = { ...(data.unlockedPassives || {}) };
       state.researchingPassives = data.researchingPassives || [];
+      state.backlaneBuildings = data.backlaneBuildings || [];
+      state.backlaneUnits = data.backlaneUnits || [];
+      state.backlaneEffects = [];
       state.rallyPoint = data.rallyPoint || { x: 24 * 16, y: 21 * 16 };
       state.trainingQueue = data.trainingQueue || [];
       state.supportCooldowns = { arrow_volley: 0, dragon_breath: 0, rally_horn: 0, ...(data.supportCooldowns || {}) };
@@ -706,8 +773,8 @@ window.GameEngine = (function () {
 
     state.time += dt;
 
-    // 1. Économie & Cooldowns (Intendant)
-    state.gold += getGoldIncomePerSec() * dt;
+    // 1. Économie (avec Cap d'Or par manche !) & Cooldowns (Intendant)
+    addGoldWithCap(getGoldIncomePerSec() * dt);
     state.supply = Math.min(state.maxSupply, state.supply + getSupplyIncomePerSec() * dt);
     for (const k of Object.keys(state.supportCooldowns)) {
       if (state.supportCooldowns[k] > 0) {
@@ -742,7 +809,56 @@ window.GameEngine = (function () {
       }
     }
 
-    // 2. File de formation d'unités
+    // 2. Bâtiments Backlane -> Génération d'unités -> Marche vers le Portail -> Téléportation sur le Front !
+    if (window.Backlane) {
+      const BDEFS = window.Backlane.BUILDING_DEFS;
+      const BT = window.Backlane.TILE;
+      const portal = window.Backlane.PORTAL_WORLD;
+
+      for (const b of state.backlaneBuildings) {
+        const def = BDEFS[b.typeId];
+        if (!def || !def.produces || !def.interval) continue;
+        b.progress += dt;
+        if (b.progress >= def.interval) {
+          b.progress = 0;
+          state.backlaneUnits.push({
+            id: nextBacklaneId++,
+            typeId: def.produces,
+            x: (b.tx + 1) * BT,
+            y: (b.ty + 2.2) * BT,
+            walkPhase: 0,
+          });
+        }
+      }
+
+      for (let i = state.backlaneUnits.length - 1; i >= 0; i--) {
+        const u = state.backlaneUnits[i];
+        const dx = portal.x - u.x;
+        const dy = portal.y - u.y;
+        const dist = Math.hypot(dx, dy);
+        const speed = 28;
+        if (dist <= 10) {
+          // Téléportation par le Portail : l'unité arrive sur le Front !
+          state.backlaneUnits.splice(i, 1);
+          state.backlaneEffects.push({ type: 'portal_flash', x: portal.x, y: portal.y, timer: 0.6, maxTimer: 0.6 });
+          state.effects.push({ type: 'fusion_burst', x: FRONT_PORTAL.x, y: FRONT_PORTAL.y, timer: 0.65, maxTimer: 0.65 });
+          const reg = createRegiment(u.typeId, FRONT_PORTAL.x + 14, FRONT_PORTAL.y, 'attack');
+          issueMoveOrder(reg, state.rallyPoint.x, state.rallyPoint.y, true);
+          showBanner(`🌀 Portail : ${reg.def.name} arrivé(s) sur le Front !`, 2.2);
+        } else {
+          u.x += (dx / dist) * speed * dt;
+          u.y += (dy / dist) * speed * dt;
+          u.walkPhase += dt * 9;
+        }
+      }
+
+      for (let i = state.backlaneEffects.length - 1; i >= 0; i--) {
+        state.backlaneEffects[i].timer -= dt;
+        if (state.backlaneEffects[i].timer <= 0) state.backlaneEffects.splice(i, 1);
+      }
+    }
+
+    // File de formation directe (si utilisée)
     if (state.trainingQueue.length > 0) {
       const current = state.trainingQueue[0];
       current.remaining -= dt;
@@ -828,7 +944,7 @@ window.GameEngine = (function () {
         reg.alive = false;
         reg.selected = false;
         if (reg.team === 'enemy' && reg.def.bounty) {
-          state.gold += reg.def.bounty;
+          addGoldWithCap(reg.def.bounty);
         }
         continue;
       }
@@ -1128,6 +1244,9 @@ window.GameEngine = (function () {
       case 'queueUnit':
         queueUnit(cmd.typeId);
         break;
+      case 'placeBuilding':
+        placeBacklaneBuilding(cmd.typeId, cmd.tx, cmd.ty);
+        break;
       case 'setRally':
         setRallyPoint(cmd.x, cmd.y);
         break;
@@ -1165,6 +1284,8 @@ window.GameEngine = (function () {
       cp: state.commanderPlayer,
       sp: state.stewardPlayer,
       g: Math.round(state.gold * 10) / 10,
+      ge: Math.round(state.roundGoldEarned),
+      gc: state.roundGoldCap,
       su: Math.round(state.supply * 10) / 10,
       up: state.upgrades,
       upv: state.unlockedPassives,
@@ -1172,6 +1293,21 @@ window.GameEngine = (function () {
         passiveId: r.passiveId,
         remaining: Math.round(r.remaining * 10) / 10,
         duration: r.duration,
+      })),
+      bb: state.backlaneBuildings.map((b) => ({
+        id: b.id,
+        typeId: b.typeId,
+        tx: b.tx,
+        ty: b.ty,
+        progress: Math.round(b.progress * 10) / 10,
+        interval: b.interval,
+      })),
+      bu: state.backlaneUnits.map((u) => ({
+        id: u.id,
+        typeId: u.typeId,
+        x: Math.round(u.x),
+        y: Math.round(u.y),
+        walkPhase: Math.round(u.walkPhase * 10) / 10,
       })),
       rp: state.rallyPoint,
       tq: state.trainingQueue.map((q) => ({
@@ -1245,10 +1381,14 @@ window.GameEngine = (function () {
     state.commanderPlayer = snap.cp;
     state.stewardPlayer = snap.sp;
     state.gold = snap.g;
+    state.roundGoldEarned = snap.ge ?? state.roundGoldEarned;
+    state.roundGoldCap = snap.gc ?? state.roundGoldCap;
     state.supply = snap.su;
     state.upgrades = snap.up;
     state.unlockedPassives = snap.upv || {};
     state.researchingPassives = snap.rpv || [];
+    state.backlaneBuildings = snap.bb || [];
+    state.backlaneUnits = snap.bu || [];
     state.rallyPoint = snap.rp;
     state.trainingQueue = snap.tq || [];
     state.supportCooldowns = snap.cd || { arrow_volley: 0, dragon_breath: 0, rally_horn: 0 };
@@ -1295,6 +1435,7 @@ window.GameEngine = (function () {
 
   return {
     ROUNDS,
+    FRONT_PORTAL,
     state,
     resetBattle,
     startNextRoundAfterSwitch,
@@ -1303,6 +1444,7 @@ window.GameEngine = (function () {
     getUpgradeCost,
     getUnitPassiveMods,
     startPassiveResearch,
+    placeBacklaneBuilding,
     issueMoveOrder,
     issueTargetOrder,
     setStance,

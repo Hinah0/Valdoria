@@ -221,7 +221,21 @@ window.Renderer = (function () {
       }
     }
 
-    // 3b. Drapeau de point de ralliement des renforts (Intendant)
+    // 3b. Portail Arcanique sur le Front (arrivée des renforts de la Backlane) + Drapeau de ralliement
+    if (window.GameEngine.FRONT_PORTAL) {
+      const fp = window.GameEngine.FRONT_PORTAL;
+      const pSprite = window.Sprites.cache.buildings.portal;
+      const pulse = 0.7 + Math.sin(state.time * 6) * 0.3;
+      ctx.strokeStyle = `rgba(103, 232, 249, ${0.55 * pulse})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(fp.x, fp.y + 4, 18, 9, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      if (pSprite) {
+        ctx.drawImage(pSprite, Math.round(fp.x - 16), Math.round(fp.y - 20));
+      }
+    }
+
     if (state.rallyPoint) {
       const rx = Math.round(state.rallyPoint.x);
       const ry = Math.round(state.rallyPoint.y);
@@ -599,5 +613,185 @@ window.Renderer = (function () {
     ctx.restore();
   }
 
-  return { camera, bakeStaticMap, screenToWorld, minimapClickToWorld, render };
+  // --- RENDU DE LA CARTE BACKLANE ("LE DOMAINE" DE L'INTENDANT) ---
+  function getBacklaneTransform(canvas) {
+    const B = window.Backlane;
+    const worldW = B.WIDTH * B.TILE;
+    const worldH = B.HEIGHT * B.TILE;
+    const scale = Math.max(1.2, Math.min((canvas.width - 24) / worldW, (canvas.height - 24) / worldH));
+    const offsetX = Math.floor((canvas.width - worldW * scale) / 2);
+    const offsetY = Math.floor((canvas.height - worldH * scale) / 2);
+    return { scale, offsetX, offsetY, worldW, worldH };
+  }
+
+  function screenToBacklaneTile(canvas, sx, sy) {
+    const B = window.Backlane;
+    const tr = getBacklaneTransform(canvas);
+    const wx = (sx - tr.offsetX) / tr.scale;
+    const wy = (sy - tr.offsetY) / tr.scale;
+    const tx = Math.floor(wx / B.TILE);
+    const ty = Math.floor(wy / B.TILE);
+    if (tx < 0 || ty < 0 || tx >= B.WIDTH || ty >= B.HEIGHT) return null;
+    return { tx, ty, wx, wy };
+  }
+
+  function renderBacklane(canvas, ctx, buildTypeId, mouseScreen) {
+    const B = window.Backlane;
+    const T = B.TILE;
+    const state = window.GameEngine.state;
+    const tiles = window.Sprites.cache.tiles;
+    const buildings = window.Sprites.cache.buildings;
+    const tr = getBacklaneTransform(canvas);
+
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#12161f';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.save();
+    ctx.translate(tr.offsetX, tr.offsetY);
+    ctx.scale(tr.scale, tr.scale);
+
+    // 1. Sol du Domaine
+    for (let y = 0; y < B.HEIGHT; y++) {
+      for (let x = 0; x < B.WIDTH; x++) {
+        const g = B.grid[y][x];
+        let img = tiles.grass_0;
+        if (g === 'grass') {
+          const r = B.seededRandom(x, y);
+          const v = r < 0.65 ? 0 : r < 0.8 ? 1 : r < 0.92 ? 2 : 3;
+          img = tiles['grass_' + v];
+        } else if (tiles[g]) {
+          img = tiles[g];
+        }
+        ctx.drawImage(img, x * T, y * T);
+
+        // Grille légère visible quand l'Intendant place un bâtiment
+        if (buildTypeId && B.buildable[y][x]) {
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+          ctx.lineWidth = 0.5;
+          ctx.strokeRect(x * T, y * T, T, T);
+        }
+      }
+    }
+
+    // 2. Arbres en bordure
+    for (const trp of B.trees) {
+      if (tiles.tree) ctx.drawImage(tiles.tree, trp.tx * T, trp.ty * T - 6);
+    }
+
+    // 3. Portail Arcanique vers le Front (à l'est)
+    const pt = B.PORTAL_TILE;
+    const pw = B.PORTAL_WORLD;
+    const pulse = 0.7 + Math.sin(state.time * 6) * 0.3;
+    ctx.fillStyle = `rgba(124, 58, 237, ${0.24 * pulse})`;
+    ctx.beginPath();
+    ctx.arc(pw.x, pw.y, 24, 0, Math.PI * 2);
+    ctx.fill();
+    if (buildings.portal) {
+      ctx.drawImage(buildings.portal, pt.x * T, pt.y * T);
+    }
+    ctx.fillStyle = 'rgba(15, 17, 24, 0.85)';
+    ctx.fillRect(pw.x - 44, pt.y * T - 13, 88, 10);
+    ctx.fillStyle = '#67e8f9';
+    ctx.font = 'bold 6px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('🌀 PORTAIL VERS LE FRONT', pw.x, pt.y * T - 6);
+
+    // 4. Bâtiments placés par l'Intendant
+    const sortedB = [...state.backlaneBuildings].sort((a, b) => a.ty - b.ty);
+    for (const b of sortedB) {
+      const def = B.BUILDING_DEFS[b.typeId];
+      if (!def) continue;
+      const img = buildings[def.sprite];
+      if (img) ctx.drawImage(img, b.tx * T, b.ty * T);
+
+      // Barre de progression de génération d'unité ou badge d'or
+      const bx = b.tx * T + 2;
+      const by = b.ty * T - 6;
+      if (def.produces && def.interval > 0) {
+        const ratio = Math.min(1, b.progress / def.interval);
+        ctx.fillStyle = 'rgba(15, 17, 24, 0.88)';
+        ctx.fillRect(bx - 1, by - 1, 30, 5);
+        ctx.fillStyle = '#60a5fa';
+        ctx.fillRect(bx, by, Math.max(1, Math.round(28 * ratio)), 3);
+      } else if (def.goldPerSec > 0) {
+        ctx.fillStyle = 'rgba(15, 17, 24, 0.82)';
+        ctx.fillRect(bx, by - 2, 28, 7);
+        ctx.fillStyle = '#facc15';
+        ctx.font = 'bold 5.5px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`+${def.goldPerSec} Or/s`, bx + 14, by + 3.5);
+      }
+    }
+
+    // 5. Unités physiques en marche vers le Portail
+    for (const u of state.backlaneUnits) {
+      const def = window.UnitDefs.TYPES[u.typeId];
+      const sp = def && window.Sprites.cache.units[def.sprite];
+      if (!sp) continue;
+      const bob = Math.sin(u.walkPhase) * 1.1;
+      ctx.fillStyle = P.shadow;
+      ctx.beginPath();
+      ctx.ellipse(u.x, u.y + 4, 5, 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.drawImage(sp, Math.round(u.x - sp.width / 2), Math.round(u.y - sp.height / 2 + bob));
+    }
+
+    // 6. Flashs de téléportation au Portail
+    for (const e of state.backlaneEffects) {
+      const ratio = e.timer / e.maxTimer;
+      ctx.strokeStyle = '#67e8f9';
+      ctx.globalAlpha = ratio;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, 28 * (1 - ratio) + 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    // 7. Fantôme de placement sous la souris (vert si valide, rouge si bloqué)
+    if (buildTypeId && mouseScreen) {
+      const tilePos = screenToBacklaneTile(canvas, mouseScreen.x, mouseScreen.y);
+      const def = B.BUILDING_DEFS[buildTypeId];
+      if (tilePos && def) {
+        const valid =
+          B.canPlaceBuilding(buildTypeId, tilePos.tx, tilePos.ty, state.backlaneBuildings) &&
+          state.gold >= def.cost;
+        ctx.fillStyle = valid ? 'rgba(74, 222, 128, 0.35)' : 'rgba(248, 113, 113, 0.38)';
+        ctx.strokeStyle = valid ? '#4ade80' : '#f87171';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(tilePos.tx * T, tilePos.ty * T, def.w * T, def.h * T);
+        ctx.strokeRect(tilePos.tx * T, tilePos.ty * T, def.w * T, def.h * T);
+        const img = buildings[def.sprite];
+        if (img) {
+          ctx.globalAlpha = 0.72;
+          ctx.drawImage(img, tilePos.tx * T, tilePos.ty * T);
+          ctx.globalAlpha = 1;
+        }
+      }
+    }
+
+    ctx.restore();
+
+    // Titre discret en haut à gauche
+    ctx.fillStyle = 'rgba(20, 23, 32, 0.88)';
+    ctx.fillRect(12, 12, 290, 26);
+    ctx.strokeStyle = '#f0c04a';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(12, 12, 290, 26);
+    ctx.fillStyle = '#fff4d2';
+    ctx.font = 'bold 12px "Segoe UI", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('🏰 DOMAINE (Backlane) — Placez vos bâtiments', 20, 29);
+  }
+
+  return {
+    camera,
+    bakeStaticMap,
+    screenToWorld,
+    minimapClickToWorld,
+    screenToBacklaneTile,
+    render,
+    renderBacklane,
+  };
 })();

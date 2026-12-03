@@ -7,6 +7,7 @@
   const elRoundBadge = document.getElementById('round-badge');
   const elRolesBanner = document.getElementById('roles-banner');
   const elGold = document.getElementById('stat-gold');
+  const elGoldCap = document.getElementById('stat-gold-cap');
   const elSupply = document.getElementById('stat-supply');
   const elAllies = document.getElementById('stat-allies');
   const elEnemies = document.getElementById('stat-enemies');
@@ -69,6 +70,7 @@
   const elFusionList = document.getElementById('fusion-list');
   const elSupportList = document.getElementById('support-list');
   const btnRallyPoint = document.getElementById('btn-rally-point');
+  const btnStewardMapToggle = document.getElementById('btn-steward-map-toggle');
 
   const keys = {};
   let dragBox = null;
@@ -81,6 +83,9 @@
 
   let cursorTool = null;
   let lastMouseWorld = null;
+  let lastMouseScreen = null;
+  let stewardMapMode = 'backlane'; // 'backlane' (Domaine) | 'front' (Champ de bataille)
+  let selectedBuildType = null; // 'mine' | 'barracks' | 'archery' | 'stables' | 'mage_tower'
 
   let lastRosterSig = '';
   let lastPassivesSig = '';
@@ -107,6 +112,10 @@
     if (cursorTool && cursorTool.mode === mode) {
       cursorTool = null;
     } else {
+      selectedBuildType = null;
+      if (window.GameEngine.state.activeViewRole === 'steward') {
+        stewardMapMode = 'front'; // Bascule automatiquement sur le Front pour viser un soutien ou le ralliement !
+      }
       cursorTool = { mode, radius: radius || 16, world: lastMouseWorld };
     }
     btnRallyPoint.classList.toggle('active', cursorTool?.mode === 'rally');
@@ -116,11 +125,19 @@
   function applyRoleUI(role) {
     window.GameEngine.state.activeViewRole = role;
     cursorTool = null;
+    selectedBuildType = null;
+    if (role === 'steward') {
+      stewardMapMode = 'backlane'; // L'Intendant arrive directement sur sa carte Domaine !
+    }
     btnRallyPoint.classList.remove('active');
     btnViewCmd.classList.toggle('active', role === 'commander');
     btnViewStw.classList.toggle('active', role === 'steward');
     barCommander.classList.toggle('hidden', role !== 'commander');
     barSteward.classList.toggle('hidden', role !== 'steward');
+  }
+
+  function isViewingBacklane() {
+    return window.GameEngine.state.activeViewRole === 'steward' && stewardMapMode === 'backlane';
   }
 
   // En multijoueur, verrouille automatiquement le rôle selon le joueur (J1 ou J2) et la manche
@@ -223,6 +240,11 @@
     const myTag = window.Network.isMultiplayer() ? ` (Vous = J${window.Network.net.localPlayerNum})` : '';
     elRolesBanner.textContent = `J${state.commanderPlayer} : Commandant • J${state.stewardPlayer} : Intendant${myTag}`;
     elGold.textContent = `${Math.floor(state.gold)} (+${E.getGoldIncomePerSec()}/s)`;
+    const capped = state.roundGoldEarned >= state.roundGoldCap;
+    elGoldCap.textContent = capped
+      ? `MAX (${state.roundGoldCap})`
+      : `${Math.floor(state.roundGoldEarned)}/${state.roundGoldCap}`;
+    elGoldCap.classList.toggle('capped', capped);
     elSupply.textContent = `${Math.floor(state.supply)}/${state.maxSupply}`;
     elAllies.textContent = `${allySoldiers} (${allies.length})`;
     elEnemies.textContent = hiddenCount > 0 ? `${visEnemySoldiers} repérés (+?)` : `${visEnemySoldiers} (${visibleEnemies.length})`;
@@ -427,33 +449,40 @@
       }
     }
 
-    // --- HUD INTENDANT ---
+    // --- HUD INTENDANT (Construction Backlane + Forge/Fusions + Soutiens Front) ---
     if (state.activeViewRole === 'steward') {
-      const trainSig = `${Math.floor(state.gold / 10)}:${state.trainingQueue.length}`;
-      if (force || trainSig !== lastTrainSig) {
-        lastTrainSig = trainSig;
+      btnStewardMapToggle.textContent = stewardMapMode === 'backlane' ? '🗺️ Voir le Front' : '🏰 Retour Domaine';
+      btnStewardMapToggle.classList.toggle('active', stewardMapMode === 'front');
+
+      const BDEFS = window.Backlane.BUILDING_DEFS;
+      const buildSig = `${Math.floor(state.gold / 5)}:${selectedBuildType || ''}:${state.backlaneBuildings.length}`;
+      if (force || buildSig !== lastTrainSig) {
+        lastTrainSig = buildSig;
         elTrainGrid.innerHTML = '';
-        for (const tid of TRAINABLE_IDS) {
-          const def = TYPES[tid];
+        for (const def of Object.values(BDEFS)) {
           const btn = document.createElement('button');
-          btn.className = 'train-btn';
-          btn.disabled = state.gold < def.cost || state.trainingQueue.length >= 4;
-          btn.title = `${def.roleText} (${def.trainTime}s)`;
-          btn.innerHTML = `<span>${def.name}</span><span class="cost-tag">🪙 ${def.cost}</span>`;
+          const isSel = selectedBuildType === def.id;
+          btn.className = `train-btn${isSel ? ' active-build' : ''}`;
+          btn.disabled = state.gold < def.cost;
+          btn.title = def.desc;
+          btn.innerHTML = `<span>${def.icon} ${def.name}</span><span class="cost-tag">🪙 ${def.cost}</span>`;
           btn.addEventListener('click', () => {
-            dispatchCommand({ type: 'queueUnit', typeId: tid });
+            selectedBuildType = isSel ? null : def.id;
+            cursorTool = null;
+            if (selectedBuildType) stewardMapMode = 'backlane';
             refreshHUD(true);
           });
           elTrainGrid.appendChild(btn);
         }
       }
 
-      if (state.trainingQueue.length > 0) {
-        const cur = state.trainingQueue[0];
-        const pct = Math.round(((cur.duration - cur.remaining) / cur.duration) * 100);
-        elTrainQueueBar.textContent = `En formation : ${TYPES[cur.typeId].name} (${pct}%) — File : ${state.trainingQueue.length}/4`;
+      const bCount = state.backlaneBuildings.length;
+      const uCount = state.backlaneUnits.length;
+      if (selectedBuildType) {
+        const bDef = BDEFS[selectedBuildType];
+        elTrainQueueBar.textContent = `Placement : ${bDef.icon} ${bDef.name} — Cliquez sur l'herbe du Domaine (Clic droit pour annuler).`;
       } else {
-        elTrainQueueBar.textContent = 'File vide — formez des troupes pour alimenter le front.';
+        elTrainQueueBar.textContent = `Domaine : ${bCount} bâtiment${bCount > 1 ? 's' : ''} • ${uCount} troupe${uCount > 1 ? 's' : ''} en route vers le 🌀 Portail.`;
       }
 
       const upgSig = `${Math.floor(state.gold / 10)}:${state.upgrades.economy}:${state.upgrades.weapons}:${state.upgrades.armor}`;
@@ -624,6 +653,29 @@
     const rect = canvas.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
+
+    // Clics sur la Carte Backlane ("Le Domaine" de l'Intendant)
+    if (isViewingBacklane()) {
+      if (e.button === 2) {
+        selectedBuildType = null;
+        refreshHUD(true);
+        return;
+      }
+      if (e.button === 0 && selectedBuildType) {
+        const tilePos = window.Renderer.screenToBacklaneTile(canvas, sx, sy);
+        if (tilePos) {
+          dispatchCommand({
+            type: 'placeBuilding',
+            typeId: selectedBuildType,
+            tx: tilePos.tx,
+            ty: tilePos.ty,
+          });
+          refreshHUD(true);
+        }
+      }
+      return;
+    }
+
     const world = window.Renderer.screenToWorld(canvas, sx, sy);
 
     if (e.button === 1) {
@@ -730,6 +782,7 @@
     const rect = canvas.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
+    lastMouseScreen = { x: sx, y: sy };
     lastMouseWorld = window.Renderer.screenToWorld(canvas, sx, sy);
     if (cursorTool) cursorTool.world = lastMouseWorld;
 
@@ -824,8 +877,9 @@
       const next = window.GameEngine.state.activeViewRole === 'commander' ? 'steward' : 'commander';
       setActiveViewRole(next);
     }
-    if (e.code === 'Escape' && cursorTool) {
+    if (e.code === 'Escape' && (cursorTool || selectedBuildType)) {
       cursorTool = null;
+      selectedBuildType = null;
       btnRallyPoint.classList.remove('active');
       refreshHUD(true);
     }
@@ -854,6 +908,12 @@
   btnViewStw.addEventListener('click', () => setActiveViewRole('steward'));
   btnPing.addEventListener('click', () => setCursorTool('ping', 18));
   btnRallyPoint.addEventListener('click', () => setCursorTool('rally', 14));
+  btnStewardMapToggle.addEventListener('click', () => {
+    stewardMapMode = stewardMapMode === 'backlane' ? 'front' : 'backlane';
+    selectedBuildType = null;
+    cursorTool = null;
+    refreshHUD(true);
+  });
 
   stanceButtons.forEach((btn) => {
     btn.addEventListener('click', () => applyStanceToSelected(btn.dataset.stance));
@@ -899,6 +959,7 @@
   // --- INIT & BOUCLE ---
   window.Sprites.init();
   window.GameMap.build();
+  window.Backlane.buildMap();
   window.Renderer.bakeStaticMap();
   resize();
   window.addEventListener('resize', resize);
@@ -937,7 +998,11 @@
       }
     }
 
-    window.Renderer.render(canvas, ctx, dragBox, cursorTool);
+    if (isViewingBacklane()) {
+      window.Renderer.renderBacklane(canvas, ctx, selectedBuildType, lastMouseScreen);
+    } else {
+      window.Renderer.render(canvas, ctx, dragBox, cursorTool);
+    }
 
     hudTimer += dt;
     if (hudTimer >= 0.2) {

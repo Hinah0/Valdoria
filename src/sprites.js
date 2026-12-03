@@ -267,6 +267,100 @@ window.Sprites = (function () {
       px(ctx, 34, 19, 4, 10, P.evilBanner);
       cache.buildings.enemyFort = c;
     }
+
+    // --- BÂTIMENTS CONSTRUCTIBLES BACKLANE (32x32 = 2x2 tuiles) ---
+    function makeBacklaneBuilding(roofCol, roofLight, emblemCol, drawEmblem) {
+      const { c, ctx } = createCanvas(32, 32);
+      px(ctx, 2, 27, 28, 4, P.shadow);
+      px(ctx, 3, 14, 26, 15, P.outline);
+      px(ctx, 5, 16, 22, 11, P.plaster);
+      px(ctx, 5, 24, 22, 3, P.plasterShadow);
+      px(ctx, 5, 16, 2, 11, P.woodDark);
+      px(ctx, 25, 16, 2, 11, P.woodDark);
+      // Porte
+      px(ctx, 13, 21, 6, 7, P.outline);
+      px(ctx, 14, 22, 4, 6, P.woodBase);
+      // Toit
+      for (let i = 0; i < 12; i++) {
+        const inset = Math.max(0, 9 - i);
+        const y = 3 + i;
+        px(ctx, 2 + inset, y, 28 - inset * 2, 1, P.outline);
+        if (i > 1 && i < 11) {
+          px(ctx, 4 + inset, y, 24 - inset * 2, 1, i % 3 === 0 ? roofLight : roofCol);
+        }
+      }
+      if (drawEmblem) drawEmblem(ctx, emblemCol);
+      return c;
+    }
+
+    // Mine / Ferme d'Or
+    cache.buildings.bl_mine = makeBacklaneBuilding('#b5892b', '#e0b34c', P.allyGold, (ctx) => {
+      px(ctx, 6, 18, 5, 5, P.outline);
+      px(ctx, 7, 19, 3, 3, '#facc15');
+      px(ctx, 21, 18, 5, 5, P.outline);
+      px(ctx, 22, 19, 3, 3, '#facc15');
+    });
+
+    // Caserne (Fantassins)
+    cache.buildings.bl_barracks = makeBacklaneBuilding('#2f5fb8', '#5287e6', P.allyPrimary, (ctx) => {
+      px(ctx, 7, 17, 4, 6, P.outline);
+      px(ctx, 8, 18, 2, 4, '#cbd5e1');
+      px(ctx, 21, 17, 4, 6, P.outline);
+      px(ctx, 22, 18, 2, 4, '#2f78d6');
+    });
+
+    // Camp d'Archers
+    cache.buildings.bl_archery = makeBacklaneBuilding('#2f7d4c', '#4ca66c', '#22c55e', (ctx) => {
+      // Cible de tir à l'arc
+      px(ctx, 20, 17, 6, 6, P.outline);
+      px(ctx, 21, 18, 4, 4, '#f8fafc');
+      px(ctx, 22, 19, 2, 2, '#ef4444');
+    });
+
+    // Écurie (Chevaliers)
+    cache.buildings.bl_stables = makeBacklaneBuilding('#8b522c', '#b36e3e', '#d9c5a3', (ctx) => {
+      px(ctx, 6, 19, 6, 6, P.outline);
+      px(ctx, 7, 20, 4, 4, '#facc15');
+      px(ctx, 20, 19, 6, 6, P.outline);
+      px(ctx, 21, 20, 4, 4, '#d9c5a3');
+    });
+
+    // Tour de Mage
+    {
+      const { c, ctx } = createCanvas(32, 32);
+      px(ctx, 5, 27, 22, 4, P.shadow);
+      px(ctx, 8, 12, 16, 17, P.outline);
+      px(ctx, 10, 14, 12, 13, '#6d6f85');
+      px(ctx, 10, 14, 4, 13, '#888ba3');
+      // Toit pointu violet
+      for (let i = 0; i < 12; i++) {
+        const half = Math.min(11, Math.floor(i * 0.95) + 1);
+        px(ctx, 16 - half, 2 + i, half * 2, 1, P.outline);
+        if (i > 1 && i < 11) {
+          px(ctx, 16 - half + 2, 2 + i, Math.max(1, half * 2 - 4), 1, i % 3 === 0 ? '#8f5cff' : '#5b3cc4');
+        }
+      }
+      // Cristal brillant
+      px(ctx, 14, 17, 4, 5, P.outline);
+      px(ctx, 15, 18, 2, 3, P.arcaneLight);
+      cache.buildings.bl_mage_tower = c;
+    }
+
+    // Portail Arcanique (32x32 arche en pierre + vortex)
+    {
+      const { c, ctx } = createCanvas(32, 32);
+      px(ctx, 3, 27, 26, 4, P.shadow);
+      // Arche de pierre
+      px(ctx, 4, 4, 24, 24, P.outline);
+      px(ctx, 6, 6, 20, 22, P.stoneDark);
+      px(ctx, 6, 6, 20, 4, P.stoneWall);
+      // Intérieur vortex magique
+      px(ctx, 9, 9, 14, 19, '#3b1d7a');
+      px(ctx, 11, 11, 10, 15, '#7c3aed');
+      px(ctx, 13, 13, 6, 11, '#67e8f9');
+      px(ctx, 15, 15, 2, 7, '#ffffff');
+      cache.buildings.portal = c;
+    }
   }
 
   function buildUnits() {
