@@ -59,7 +59,7 @@ window.Renderer = (function () {
 
   // Cercle / disque projeté au sol en 3D (suit parfaitement la rotation et l'inclinaison !)
   function drawGroundCircle(ctx, wx, wy, radius, elev, fillCol, strokeCol, lineWidth = 1.6, dash = null) {
-    const steps = 32;
+    const steps = 24;
     ctx.beginPath();
     for (let i = 0; i <= steps; i++) {
       const a = (i / steps) * Math.PI * 2;
@@ -235,29 +235,38 @@ window.Renderer = (function () {
     }
   }
 
-  function drawTree3D(ctx, wx, wy, baseElev) {
+  function drawTree3D(ctx, wx, wy, baseElev, isSnow = false) {
     const z = camera.zoom;
     const p = project(wx + 8, wy + 8, baseElev);
-    ctx.fillStyle = 'rgba(15, 20, 25, 0.3)';
+    ctx.fillStyle = 'rgba(15, 20, 25, 0.28)';
     ctx.beginPath();
     ctx.ellipse(p.x, p.y + 1, 7 * z, 3.5 * z, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#5c3a21';
     ctx.fillRect(p.x - 1.5 * z, p.y - 6 * z, 3 * z, 7 * z);
-    ctx.fillStyle = '#2d5e24';
+    ctx.fillStyle = isSnow ? '#2c5364' : '#2d5e24';
     ctx.beginPath();
     ctx.moveTo(p.x, p.y - 22 * z);
     ctx.lineTo(p.x - 8 * z, p.y - 4 * z);
     ctx.lineTo(p.x + 8 * z, p.y - 4 * z);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = '#478c36';
+    ctx.fillStyle = isSnow ? '#4b7b8c' : '#478c36';
     ctx.beginPath();
     ctx.moveTo(p.x, p.y - 22 * z);
     ctx.lineTo(p.x - 8 * z, p.y - 4 * z);
     ctx.lineTo(p.x, p.y - 4 * z);
     ctx.closePath();
     ctx.fill();
+    if (isSnow) {
+      ctx.fillStyle = '#f1f5f9';
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y - 22 * z);
+      ctx.lineTo(p.x - 5 * z, p.y - 12 * z);
+      ctx.lineTo(p.x + 5 * z, p.y - 12 * z);
+      ctx.closePath();
+      ctx.fill();
+    }
   }
 
   function getMinimapRect(canvas) {
@@ -316,6 +325,11 @@ window.Renderer = (function () {
     const yEnd = _cosY >= 0 ? maxTy + 1 : minTy - 1;
     const yStep = _cosY >= 0 ? 1 : -1;
 
+    const ambiance = state.ambiance || 'clear';
+    const isSnow = ambiance === 'snow';
+    const grassBatch = [];
+    const flowerBatch = [];
+
     // 2. Rendu du terrain 3D isométrique + Brouillard de guerre intégré
     for (let y = yStart; y !== yEnd; y += yStep) {
       for (let x = xStart; x !== xEnd; x += xStep) {
@@ -331,52 +345,42 @@ window.Renderer = (function () {
         }
 
         if (g === 'water') {
-          drawPrism3D(ctx, wx, wy, T, T, 0, 0, '#4d8dc7', '#3b73a8', '#2d5c8a', 'rgba(255,255,255,0.06)');
+          drawPrism3D(ctx, wx, wy, T, T, 0, 0, isSnow ? '#3e77ad' : '#4d8dc7', '#3b73a8', '#2d5c8a', 'rgba(255,255,255,0.06)');
         } else if (g.startsWith('bridge')) {
-          drawPrism3D(ctx, wx, wy, T, T, 0, 4, '#a66e3e', '#7c4f28', '#5e3a1c', '#3d2511');
+          drawPrism3D(ctx, wx, wy, T, T, 0, 4, isSnow ? '#b89f86' : '#a66e3e', '#7c4f28', '#5e3a1c', '#3d2511');
         } else if (g === 'ramp') {
-          drawPrism3D(ctx, wx, wy, T, T, elev * 0.5, elev * 6 + 3, '#c8b282', '#9c865b', '#756341', '#54462c');
+          drawPrism3D(ctx, wx, wy, T, T, elev * 0.5, elev * 6 + 3, isSnow ? '#cbd5e1' : '#c8b282', '#9c865b', '#756341', '#54462c');
         } else {
-          let topCol = '#5ea642';
+          let topCol = isSnow ? '#dce7f3' : '#5ea642';
           if (g === 'grass') {
             const r = M.seededRandom(x, y);
-            topCol = elev === 2 ? '#8ed46a' : elev === 1 ? '#75bf52' : r > 0.7 ? '#68b248' : r < 0.25 ? '#529638' : '#5ea642';
+            if (isSnow) {
+              topCol = elev === 2 ? '#f8fbff' : elev === 1 ? '#e8f1fa' : r > 0.7 ? '#e2ecf6' : r < 0.25 ? '#cedbe9' : '#dce7f3';
+            } else {
+              topCol = elev === 2 ? '#8ed46a' : elev === 1 ? '#75bf52' : r > 0.7 ? '#68b248' : r < 0.25 ? '#529638' : '#5ea642';
+            }
           } else if (g === 'cobble') {
-            topCol = (x + y) % 2 === 0 ? '#939ba6' : '#838b96';
+            topCol = isSnow ? ((x + y) % 2 === 0 ? '#b6c2cf' : '#a4b1bf') : ((x + y) % 2 === 0 ? '#939ba6' : '#838b96');
           } else if (g === 'dirt') {
-            topCol = '#cdb680';
+            topCol = isSnow ? '#cbd5e1' : '#cdb680';
           } else if (g === 'evil') {
-            topCol = (x + y) % 2 === 0 ? '#5c554f' : '#524b46';
+            topCol = isSnow ? ((x + y) % 2 === 0 ? '#787e85' : '#686e75') : ((x + y) % 2 === 0 ? '#5c554f' : '#524b46');
           }
           const hPx = elev * ELEV_PX;
-          drawPrism3D(ctx, wx, wy, T, T, 0, hPx, topCol, elev > 0 ? '#786d61' : '#4a7a34', elev > 0 ? '#4e463e' : '#355924', 'rgba(0,0,0,0.08)');
+          const sideA = elev > 0 ? (isSnow ? '#94a3b8' : '#786d61') : (isSnow ? '#b8c8d8' : '#4a7a34');
+          const sideB = elev > 0 ? (isSnow ? '#64748b' : '#4e463e') : (isSnow ? '#9cb0c4' : '#355924');
+          drawPrism3D(ctx, wx, wy, T, T, 0, hPx, topCol, sideA, sideB, 'rgba(0,0,0,0.08)');
 
-          // Hautes herbes ondulantes & fleurs sauvages sur les prairies visibles
-          if (g === 'grass' && f === 2) {
+          // Collecte des hautes herbes & fleurs (dessinées en 1 seul lot pour des FPS fluides !)
+          if (!isSnow && g === 'grass' && f === 2) {
             const rnd = M.seededRandom(x + 31, y + 17);
-            if (rnd > 0.58) {
+            if (rnd > 0.62) {
               const p = project(wx + 8, wy + 8, elev);
               const sway = Math.sin(state.time * 2.4 + x * 0.7 + y * 0.5) * 1.4 * camera.zoom;
-              const z = camera.zoom;
-              // Touffe de 3 brins de hautes herbes
-              ctx.strokeStyle = elev > 0 ? '#5ea642' : '#3a7a26';
-              ctx.lineWidth = Math.max(1, 1.1 * z);
-              ctx.beginPath();
-              ctx.moveTo(p.x - 3 * z, p.y + 1 * z);
-              ctx.lineTo(p.x - 4 * z + sway, p.y - 5 * z);
-              ctx.moveTo(p.x, p.y + 1.5 * z);
-              ctx.lineTo(p.x + sway * 1.2, p.y - 6.5 * z);
-              ctx.moveTo(p.x + 3 * z, p.y + 1 * z);
-              ctx.lineTo(p.x + 4 * z + sway, p.y - 4.5 * z);
-              ctx.stroke();
-
-              // Fleurs sauvages sur une partie des touffes
-              if (rnd > 0.80) {
-                const fCol = rnd > 0.93 ? '#c084fc' : rnd > 0.87 ? '#fef08a' : '#f8fafc';
-                ctx.fillStyle = fCol;
-                const fs = Math.max(1.8, 2.1 * z);
-                ctx.fillRect(p.x - 3 * z + sway, p.y - 5.5 * z, fs, fs);
-                ctx.fillRect(p.x + 2.5 * z + sway, p.y - 4.5 * z, fs, fs);
+              grassBatch.push(p.x, p.y, sway);
+              if (rnd > 0.82) {
+                const fCol = rnd > 0.93 ? '#c084fc' : rnd > 0.88 ? '#fef08a' : '#f8fafc';
+                flowerBatch.push(p.x, p.y, sway, fCol);
               }
             }
           }
@@ -386,6 +390,36 @@ window.Renderer = (function () {
         if (f === 1) {
           drawPrism3D(ctx, wx, wy, T, T, elev, 0, 'rgba(10, 14, 22, 0.5)', '', '', null);
         }
+      }
+    }
+
+    // Rendu groupé (1 seul stroke) de toutes les hautes herbes + fleurs visibles
+    if (grassBatch.length > 0) {
+      const gz = camera.zoom;
+      ctx.strokeStyle = '#3a7a26';
+      ctx.lineWidth = Math.max(1, 1.1 * gz);
+      ctx.beginPath();
+      for (let i = 0; i < grassBatch.length; i += 3) {
+        const px = grassBatch[i];
+        const py = grassBatch[i + 1];
+        const sway = grassBatch[i + 2];
+        ctx.moveTo(px - 3 * gz, py + 1 * gz);
+        ctx.lineTo(px - 4 * gz + sway, py - 5 * gz);
+        ctx.moveTo(px, py + 1.5 * gz);
+        ctx.lineTo(px + sway * 1.2, py - 6.5 * gz);
+        ctx.moveTo(px + 3 * gz, py + 1 * gz);
+        ctx.lineTo(px + 4 * gz + sway, py - 4.5 * gz);
+      }
+      ctx.stroke();
+
+      const fs = Math.max(1.8, 2.1 * gz);
+      for (let i = 0; i < flowerBatch.length; i += 4) {
+        ctx.fillStyle = flowerBatch[i + 3];
+        const px = flowerBatch[i];
+        const py = flowerBatch[i + 1];
+        const sway = flowerBatch[i + 2];
+        ctx.fillRect(px - 3 * gz + sway, py - 5.5 * gz, fs, fs);
+        ctx.fillRect(px + 2.5 * gz + sway, py - 4.5 * gz, fs, fs);
       }
     }
 
@@ -531,7 +565,7 @@ window.Renderer = (function () {
     const z = camera.zoom;
     for (const item of renderQueue) {
       if (item.kind === 'tree') {
-        drawTree3D(ctx, item.pr.tx * T, item.pr.ty * T, M.elevation[item.pr.ty][item.pr.tx]);
+        drawTree3D(ctx, item.pr.tx * T, item.pr.ty * T, M.elevation[item.pr.ty][item.pr.tx], isSnow);
       } else if (item.kind === 'wall') {
         drawPrism3D(ctx, item.pr.tx * T + 2, item.pr.ty * T + 2, T - 4, T - 4, M.elevation[item.pr.ty][item.pr.tx], 10, '#cbd5e1', '#94a3b8', '#64748b', '#1e1b24');
       } else if (item.kind === 'rock') {
@@ -575,6 +609,9 @@ window.Renderer = (function () {
         ctx.translate(Math.round(p.x), Math.round(p.y - dh * 0.42 + bob));
         if (s.facing < 0) ctx.scale(-1, 1);
         ctx.drawImage(sprite, -Math.round(dw / 2), -Math.round(dh / 2), dw, dh);
+        if (reg.team === 'ally' && window.Sprites.drawUpgradeOverlays) {
+          window.Sprites.drawUpgradeOverlays(ctx, reg.typeId, state.unlockedPassives, -Math.round(dw / 2), -Math.round(dh / 2), dw, dh);
+        }
         if (s.hitFlash > 0) {
           ctx.fillStyle = 'rgba(255,255,255,0.6)';
           ctx.fillRect(-Math.round(dw / 2), -Math.round(dh / 2), dw, dh);
@@ -742,25 +779,35 @@ window.Renderer = (function () {
       drawGroundCircle(ctx, world.x, world.y, radius || 16, M.getElevationWorld(world.x, world.y), col + '28', col, 2);
     }
 
-    // 11. Météo Pluie / Nuit (cyclique en mode Infini !)
-    const roundDef = window.GameEngine.getRoundConfig(state.round);
-    if (roundDef && roundDef.weather === 'night') {
-      ctx.fillStyle = 'rgba(8, 12, 32, 0.28)';
+    // 11. Ambiance aléatoire par manche : Normal, Neige ou Nuit (purement visuel, zéro malus de vision ; pluie supprimée)
+    if (ambiance === 'night') {
+      ctx.fillStyle = 'rgba(10, 16, 44, 0.34)';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
-    } else if (roundDef && roundDef.weather === 'rain') {
+      // Halo chaud subtil autour des troupes alliées pour une ambiance nocturne médiévale
       ctx.save();
-      ctx.strokeStyle = 'rgba(180, 215, 255, 0.28)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      const tShift = state.time * 380;
-      for (let i = 0; i < 85; i++) {
-        const rx = ((i * 97 + tShift * 0.45) % (canvas.width + 40)) - 20;
-        const ry = ((i * 61 + tShift) % (canvas.height + 40)) - 20;
-        ctx.moveTo(rx, ry);
-        ctx.lineTo(rx - 5, ry + 14);
+      ctx.globalCompositeOperation = 'lighter';
+      for (const reg of state.regiments) {
+        if (!reg.alive || reg.team !== 'ally') continue;
+        const rp = project(reg.x, reg.y, M.getElevationWorld(reg.x, reg.y));
+        ctx.fillStyle = 'rgba(255, 190, 95, 0.08)';
+        ctx.beginPath();
+        ctx.arc(rp.x, rp.y - 6 * z, 28 * z, 0, Math.PI * 2);
+        ctx.fill();
       }
-      ctx.stroke();
       ctx.restore();
+    } else if (ambiance === 'snow') {
+      ctx.fillStyle = 'rgba(235, 246, 255, 0.72)';
+      const tY = state.time * 58;
+      const tX = state.time * 18;
+      ctx.beginPath();
+      for (let i = 0; i < 65; i++) {
+        const sx = ((i * 113 + tX + Math.sin(state.time * 1.4 + i) * 16) % (canvas.width + 20) + (canvas.width + 20)) % (canvas.width + 20) - 10;
+        const sy = ((i * 79 + tY * (0.75 + (i % 3) * 0.2)) % (canvas.height + 20)) - 10;
+        const r = (i % 3 === 0 ? 2.4 : 1.6);
+        ctx.moveTo(sx + r, sy);
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      }
+      ctx.fill();
     }
 
     // 12. Minimap & Cadre de sélection
@@ -779,10 +826,58 @@ window.Renderer = (function () {
     }
   }
 
+  // Cache offscreen pour la minimap (évite 5152 fillRect par image -> énorme gain de FPS !)
+  let minimapCacheCanvas = null;
+  let minimapCacheCtx = null;
+  let minimapLastBake = -1;
+  let minimapLastAmbiance = '';
+
   function renderMinimap(canvas, ctx) {
     const M = window.GameMap;
     const state = window.GameEngine.state;
     const mm = getMinimapRect(canvas);
+    const ambiance = state.ambiance || 'clear';
+    const isSnow = ambiance === 'snow';
+
+    if (!minimapCacheCanvas || minimapCacheCanvas.width !== mm.w || minimapCacheCanvas.height !== mm.h) {
+      minimapCacheCanvas = document.createElement('canvas');
+      minimapCacheCanvas.width = mm.w;
+      minimapCacheCanvas.height = mm.h;
+      minimapCacheCtx = minimapCacheCanvas.getContext('2d');
+      minimapLastBake = -1;
+    }
+
+    // Rafraîchit le fond + brouillard de la minimap 4 fois par seconde (au lieu de 60 fois !)
+    if (minimapLastBake < 0 || Math.abs(state.time - minimapLastBake) >= 0.25 || minimapLastAmbiance !== ambiance) {
+      minimapLastBake = state.time;
+      minimapLastAmbiance = ambiance;
+      const mctx = minimapCacheCtx;
+      mctx.fillStyle = '#0d1017';
+      mctx.fillRect(0, 0, mm.w, mm.h);
+      const cell = Math.ceil(mm.scale);
+      for (let y = 0; y < M.HEIGHT; y++) {
+        for (let x = 0; x < M.WIDTH; x++) {
+          const f = M.fog[y][x];
+          if (f === 0) continue;
+          const g = M.grid[y][x];
+          const e = M.elevation[y][x];
+          let col = isSnow ? '#d5e2ef' : '#4a8b32';
+          if (g === 'water') col = isSnow ? '#3b73a8' : '#4a88c4';
+          else if (g.startsWith('bridge')) col = '#b37a45';
+          else if (g === 'cobble') col = isSnow ? '#a8b5c4' : '#8c949e';
+          else if (g === 'dirt' || g === 'ramp') col = isSnow ? '#cbd5e1' : '#bfa672';
+          else if (g === 'evil') col = isSnow ? '#717882' : '#5a514c';
+          else if (e === 1) col = isSnow ? '#e8f1fa' : '#7bc456';
+          else if (e === 2) col = isSnow ? '#f8fbff' : '#a2d977';
+          mctx.fillStyle = col;
+          mctx.fillRect(x * mm.scale, y * mm.scale, cell, cell);
+          if (f === 1) {
+            mctx.fillStyle = 'rgba(10, 14, 22, 0.5)';
+            mctx.fillRect(x * mm.scale, y * mm.scale, cell, cell);
+          }
+        }
+      }
+    }
 
     ctx.save();
     ctx.fillStyle = '#14110e';
@@ -790,29 +885,7 @@ window.Renderer = (function () {
     ctx.strokeStyle = '#c89b3c';
     ctx.lineWidth = 2;
     ctx.strokeRect(mm.x - 4, mm.y - 4, mm.w + 8, mm.h + 8);
-
-    for (let y = 0; y < M.HEIGHT; y++) {
-      for (let x = 0; x < M.WIDTH; x++) {
-        const f = M.fog[y][x];
-        if (f === 0) continue;
-        const g = M.grid[y][x];
-        const e = M.elevation[y][x];
-        let col = '#4a8b32';
-        if (g === 'water') col = '#4a88c4';
-        else if (g.startsWith('bridge')) col = '#b37a45';
-        else if (g === 'cobble') col = '#8c949e';
-        else if (g === 'dirt' || g === 'ramp') col = '#bfa672';
-        else if (g === 'evil') col = '#5a514c';
-        else if (e === 1) col = '#7bc456';
-        else if (e === 2) col = '#a2d977';
-        ctx.fillStyle = col;
-        ctx.fillRect(mm.x + x * mm.scale, mm.y + y * mm.scale, Math.ceil(mm.scale), Math.ceil(mm.scale));
-        if (f === 1) {
-          ctx.fillStyle = 'rgba(10, 14, 22, 0.5)';
-          ctx.fillRect(mm.x + x * mm.scale, mm.y + y * mm.scale, Math.ceil(mm.scale), Math.ceil(mm.scale));
-        }
-      }
-    }
+    ctx.drawImage(minimapCacheCanvas, mm.x, mm.y);
 
     // Points stratégiques sur la minimap
     for (const cp of state.capturePoints || []) {
@@ -876,38 +949,54 @@ window.Renderer = (function () {
     ctx.fillStyle = '#121016';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+    const ambiance = state.ambiance || 'clear';
+    const isSnow = ambiance === 'snow';
+    const blGrass = [];
+    const blFlowers = [];
+
     for (let y = 0; y < B.HEIGHT; y++) {
       for (let x = 0; x < B.WIDTH; x++) {
         const g = B.grid[y][x];
-        let col = (x + y) % 2 === 0 ? '#5fa843' : '#569c3c';
-        if (g === 'cobble') col = (x + y) % 2 === 0 ? '#939ba6' : '#838b96';
-        else if (g === 'dirt') col = '#cdb680';
+        let col = isSnow ? ((x + y) % 2 === 0 ? '#dce7f3' : '#d2dfec') : ((x + y) % 2 === 0 ? '#5fa843' : '#569c3c');
+        if (g === 'cobble') col = isSnow ? ((x + y) % 2 === 0 ? '#b6c2cf' : '#a4b1bf') : ((x + y) % 2 === 0 ? '#939ba6' : '#838b96');
+        else if (g === 'dirt') col = isSnow ? '#cbd5e1' : '#cdb680';
         else if (g === 'gold_vein') col = '#eab308';
         const isEdge = x === B.WIDTH - 1 || y === B.HEIGHT - 1;
         drawPrism3D(ctx, x * T, y * T, T, T, 0, isEdge ? 8 : 0, col, '#4b3b2c', '#33281d', buildTypeId && B.buildable[y][x] ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.08)');
 
-        // Hautes herbes & fleurs dans le Domaine Backlane
-        if (g === 'grass') {
+        if (!isSnow && g === 'grass') {
           const rnd = B.seededRandom(x + 19, y + 13);
-          if (rnd > 0.62) {
+          if (rnd > 0.65) {
             const p = project(x * T + 8, y * T + 8, 0);
             const sway = Math.sin(state.time * 2.2 + x * 0.8 + y * 0.6) * 1.2 * camera.zoom;
-            const z = camera.zoom;
-            ctx.strokeStyle = '#3a7a26';
-            ctx.lineWidth = Math.max(1, 1.0 * z);
-            ctx.beginPath();
-            ctx.moveTo(p.x - 2.5 * z, p.y + 1 * z);
-            ctx.lineTo(p.x - 3 * z + sway, p.y - 4.5 * z);
-            ctx.moveTo(p.x + 2 * z, p.y + 1 * z);
-            ctx.lineTo(p.x + 2.5 * z + sway, p.y - 5 * z);
-            ctx.stroke();
-            if (rnd > 0.82) {
-              ctx.fillStyle = rnd > 0.92 ? '#f472b6' : rnd > 0.87 ? '#fde047' : '#ffffff';
-              const fs = Math.max(1.8, 2 * z);
-              ctx.fillRect(p.x - 2.5 * z + sway, p.y - 5 * z, fs, fs);
+            blGrass.push(p.x, p.y, sway);
+            if (rnd > 0.83) {
+              blFlowers.push(p.x, p.y, sway, rnd > 0.92 ? '#f472b6' : rnd > 0.87 ? '#fde047' : '#ffffff');
             }
           }
         }
+      }
+    }
+
+    if (blGrass.length > 0) {
+      const bz = camera.zoom;
+      ctx.strokeStyle = '#3a7a26';
+      ctx.lineWidth = Math.max(1, 1.0 * bz);
+      ctx.beginPath();
+      for (let i = 0; i < blGrass.length; i += 3) {
+        const px = blGrass[i];
+        const py = blGrass[i + 1];
+        const sway = blGrass[i + 2];
+        ctx.moveTo(px - 2.5 * bz, py + 1 * bz);
+        ctx.lineTo(px - 3 * bz + sway, py - 4.5 * bz);
+        ctx.moveTo(px + 2 * bz, py + 1 * bz);
+        ctx.lineTo(px + 2.5 * bz + sway, py - 5 * bz);
+      }
+      ctx.stroke();
+      const fs = Math.max(1.8, 2 * bz);
+      for (let i = 0; i < blFlowers.length; i += 4) {
+        ctx.fillStyle = blFlowers[i + 3];
+        ctx.fillRect(blFlowers[i] - 2.5 * bz + blFlowers[i + 2], blFlowers[i + 1] - 5 * bz, fs, fs);
       }
     }
 
@@ -922,7 +1011,7 @@ window.Renderer = (function () {
 
     for (const item of queue) {
       if (item.kind === 'tree') {
-        drawTree3D(ctx, item.trp.tx * T, item.trp.ty * T, 0);
+        drawTree3D(ctx, item.trp.tx * T, item.trp.ty * T, 0, isSnow);
       } else if (item.kind === 'portal') {
         const pt = B.PORTAL_TILE;
         drawBuilding3D(ctx, 'portal', pt.x * T, pt.y * T, 2 * T, 2 * T, 0, false, null, state.time);

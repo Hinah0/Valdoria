@@ -401,79 +401,94 @@ window.Sprites = (function () {
   }
 
   function buildUnits() {
-    // 1. Fantassin allié (épée + bouclier bleu)
+    // 1. Fantassin allié 16x16 détaillé (heaume à panache, grand bouclier héraldique, épée)
     const infantryGrid = [
-      '....oooo....',
-      '...oSSSSo...',
-      '...oSffSo...',
-      '....oooo....',
-      '..ooBBBBoo..',
-      '.oCCBBBBBoW.',
-      '.oCgBBBBBoW.',
-      '.oCCBBBBoo..',
-      '..ooBBBBoo..',
-      '...oB..Bo...',
-      '...oo..oo...',
-      '............',
+      '......oooo......',
+      '.....oBBBBoo....',
+      '....oSSSSSSo....',
+      '....oSSffSSo....',
+      '....oSffffSo....',
+      '.....oooooo.....',
+      '..oooBBBBBBoo.oW',
+      '.oCCgBBBBBBBo.oW',
+      '.oCgBBBBBBBBooW.',
+      '.oCCgBBBBBBBoW..',
+      '.oCCCBBBBBBoo...',
+      '..oooBBBBBBoo...',
+      '....oSS..SSo....',
+      '....oBB..BBo....',
+      '....ooo..ooo....',
+      '................',
     ];
     cache.units.infantry = fromGrid(infantryGrid, {
       o: P.outline, S: '#cbd5e1', f: '#f5cfa0', B: P.allyPrimary,
-      C: '#475569', g: P.allyGold, W: '#e2e8f0',
+      C: '#334155', g: P.allyGold, W: '#f1f5f9',
     });
 
-    // 2. Archer allié (capuche + arc)
+    // 2. Archer allié 16x16 détaillé (capuche forestière, carquois, grand arc courbé)
     const archerGrid = [
-      '....oooo....',
-      '...oGGGGoo..',
-      '...oGffGo...',
-      '....oooo....',
-      '...oBBBBoo..',
-      '..oGBBBBoW..',
-      '..oGBBBBooW.',
-      '...oBBBBooW.',
-      '...oG..Go...',
-      '...oo..oo...',
-      '............',
-      '............',
+      '.....oooooo.....',
+      '....oGGGGGGoo...',
+      '...oGGffffGGo...',
+      '...oGGffffGo....',
+      '....oooooooo....',
+      '..oQoBBBBBBooW..',
+      '..oQoGBBBBBBo.W.',
+      '..oQoGBBBBBBo..W',
+      '...ooBBBBBBBo.W.',
+      '....oGGGGGGooW..',
+      '....oBB..BBo....',
+      '....oGG..GGo....',
+      '....ooo..ooo....',
+      '................',
+      '................',
+      '................',
     ];
     cache.units.archer = fromGrid(archerGrid, {
-      o: P.outline, G: '#2f855a', f: '#f5cfa0', B: P.allyPrimary, W: P.woodLight,
+      o: P.outline, G: '#2f855a', f: '#f5cfa0', B: P.allyPrimary, W: P.woodLight, Q: '#92400e',
     });
 
-    // 3. Chevalier monté (14x14)
+    // 3. Chevalier monté 16x16 détaillé (destrier caparaçonné, lance, heaume à plumet)
     const knightGrid = [
-      '.....oooo.....',
-      '....oSSSSo....',
-      '....oSffSo....',
-      '....oBBBBoo...',
-      '..oooBBBBooW..',
-      '.oHHHBBBBooW..',
-      '.oHHHHHHHHHo..',
-      '.oHHHoHHHHHo..',
-      '..ooo..oooo...',
-      '..oHo..oHo....',
-      '..oo....oo....',
-      '..............',
+      '.....oBBBBoo....',
+      '....oSSSSSSo....',
+      '....oSSffSSo..oW',
+      '.....oooooo...oW',
+      '....oBBBBBBoo.oW',
+      '..ooBBBBBBBBooW.',
+      '.oHHgBBBBBBBooW.',
+      '.oHHHHHHHHHHHo..',
+      '.oHHBBBBBBBBHo..',
+      '.oHHHoHHHHHoHo..',
+      '..oooo....oooo..',
+      '..oHHo....oHHo..',
+      '..oSSo....oSSo..',
+      '...oo......oo...',
+      '................',
+      '................',
     ];
     cache.units.knight = fromGrid(knightGrid, {
       o: P.outline, S: '#e2e8f0', f: '#f5cfa0', B: P.allyPrimary,
-      H: '#d9c5a3', W: '#f8fafc',
+      H: '#d9c5a3', g: P.allyGold, W: '#f8fafc',
     });
 
-    // 4. Mage unique (16x16 avec chapeau pointu et bâton brillant)
+    // 4. Mage unique 16x16 détaillé (grand chapeau pointu, cape brodée d'or, bâton arcanique)
     const mageGrid = [
       '......oooo......',
       '.....oPPPPo.....',
-      '....oPPPPPPo....',
+      '....oPPggPPo....',
       '..ooPPPPPPPPoo..',
-      '....oPffffPo....',
-      '....oPPPPPoo..oC',
-      '...oPPPPPPPo.oCC',
-      '...oPggPPPPo.oWo',
+      '....oPffffPo..oC',
+      '....oPPPPPoo.oCC',
+      '...oPPPPPPPo.oCo',
+      '...oPPgPPgPo.oWo',
       '...oPPPPPPPo.oWo',
-      '...oPPPPPPPo.oWo',
-      '....oP...Po..oWo',
-      '....oo...oo...o.',
+      '..oPPPPPPPPPo.Wo',
+      '..oPPgPPPPgPo.Wo',
+      '...oPP....PPo.Wo',
+      '...ooo....ooo.o.',
+      '................',
+      '................',
       '................',
     ];
     cache.units.mage = fromGrid(mageGrid, {
@@ -747,11 +762,94 @@ window.Sprites = (function () {
     }, 2);
   }
 
+  // Dessine les éléments visuels d'upgrades/passifs directement sur le skin d'une unité (sur carte 3D & Portrait !)
+  function drawUpgradeOverlays(ctx, typeId, unlocked, leftX, topY, dw, dh) {
+    if (!unlocked) return;
+    const u = (id) => !!unlocked[id];
+    const pxW = dw / 16;
+    const pxH = dh / 16;
+    const r = (gx, gy, gw, gh, col) => {
+      ctx.fillStyle = col;
+      ctx.fillRect(Math.round(leftX + gx * pxW), Math.round(topY + gy * pxH), Math.max(1, Math.round(gw * pxW)), Math.max(1, Math.round(gh * pxH)));
+    };
+
+    if (typeId === 'infantry') {
+      if (u('inf_shieldwall')) {
+        // Bouclier doré renforcé !
+        r(0.5, 6.2, 4.5, 5.5, '#1e1b24');
+        r(1.1, 6.8, 3.3, 4.3, '#facc15');
+        r(2.0, 7.6, 1.5, 2.6, '#fef9c3');
+      }
+      if (u('inf_tempered')) {
+        // Lame d'épée bleu-acier étincelante !
+        r(13.5, 4.2, 2.0, 5.5, '#67e8f9');
+        r(14.0, 3.6, 1.0, 2.5, '#ffffff');
+      }
+    } else if (typeId === 'archer') {
+      if (u('arc_barbed')) {
+        // Carquois doré + pointe d'arc acier
+        r(1.8, 5.0, 2.2, 3.5, '#facc15');
+        r(13.5, 6.5, 2.0, 2.0, '#67e8f9');
+      }
+      if (u('arc_quickdraw')) {
+        // Plume émeraude au chapeau !
+        r(9.5, 0.2, 2.8, 2.4, '#4ade80');
+        r(11.0, -0.5, 1.8, 1.8, '#bbf7d0');
+      }
+    } else if (typeId === 'pikeman' && u('pik_longpikes')) {
+      // Pointe de pique argentée & dorée allongée
+      r(13.2, -1.5, 2.2, 4.0, '#67e8f9');
+      r(13.6, 2.2, 1.6, 1.6, '#facc15');
+    } else if (typeId === 'knight') {
+      if (u('kni_barding')) {
+        // Armure de cheval dorée (caparaçon)
+        r(1.5, 7.2, 11.5, 2.6, '#facc15');
+        r(2.5, 7.8, 9.5, 1.2, '#fef08a');
+      }
+      if (u('kni_charge')) {
+        // Panache cramoisi & or sur le heaume + lance brillante
+        r(4.5, -0.8, 5.0, 2.2, '#ef4444');
+        r(5.5, -1.2, 3.0, 1.2, '#facc15');
+        r(13.5, 1.5, 2.0, 4.5, '#67e8f9');
+      }
+    } else if (typeId === 'mage') {
+      if (u('mag_arcanecore')) {
+        // Orbe de feu ardent au sommet du bâton
+        r(13.2, 3.2, 3.0, 3.0, '#ff6b1a');
+        r(14.0, 4.0, 1.4, 1.4, '#fef08a');
+      }
+      if (u('mag_astral')) {
+        // Couronne d'étoiles cyan sur le chapeau
+        r(6.2, -0.6, 3.6, 1.8, '#67e8f9');
+        r(7.2, -1.4, 1.6, 1.6, '#ffffff');
+      }
+    } else if (typeId === 'trebuchet' && u('treb_counterweight')) {
+      r(4.5, 8.5, 5.0, 3.5, '#facc15');
+      r(10.0, 0.5, 3.0, 3.0, '#ff6b1a');
+    } else if (typeId === 'witcher' && u('wit_elixirs')) {
+      r(5.0, 2.2, 1.6, 1.4, '#4ade80');
+      r(9.0, 2.2, 1.6, 1.4, '#4ade80');
+    } else if (typeId === 'healer' && u('hea_sanctuary')) {
+      r(5.5, -0.8, 5.0, 1.8, '#facc15');
+      r(6.5, -1.5, 3.0, 1.2, '#fef9c3');
+    } else if (
+      (typeId === 'runic_knight' && u('rk_aegis')) ||
+      (typeId === 'fire_archer' && u('fa_wildfire')) ||
+      (typeId === 'royal_guard' && u('rg_oath')) ||
+      (typeId === 'steel_phalanx' && u('sp_wall')) ||
+      (typeId === 'arcane_trebuchet' && u('at_runestone'))
+    ) {
+      // Couronne d'élite dorée sur les unités fusionnées améliorées
+      r(5.0, -0.8, 6.0, 2.0, '#facc15');
+      r(6.5, -1.6, 3.0, 1.2, '#ffffff');
+    }
+  }
+
   function init() {
     buildTiles();
     buildBuildings();
     buildUnits();
   }
 
-  return { init, cache, TILE };
+  return { init, cache, TILE, drawUpgradeOverlays };
 })();

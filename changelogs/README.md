@@ -4,6 +4,7 @@ Retrouvez ici toutes les évolutions du jeu, classées de la plus récente à la
 
 | Version | Date | Résumé |
 | :--- | :--- | :--- |
+| **[v0.14.0](v0.14.0-optimisation-fps-skins-upgrades-et-ambiances.md)** | 03/12/2026 | Optimisation majeure des FPS (minimap en cache, brouillard & herbes optimisés), pixel art des unités enrichi avec upgrades visibles sur le skin, suppression de la pluie et ambiances aléatoires (Normal, Neige, Nuit purement visuelle) |
 | **[v0.13.0](v0.13.0-correctif-murs-furtivite-et-inspection-ennemie.md)** | 03/12/2026 | Correctif blocage dans les murs, révélation des unités furtives au tir (3,5s) et détection à 1/3 de vision, plus inspection des unités ennemies au clic gauche |
 | **[v0.12.1](v0.12.1-hautes-herbes-et-fleurs.md)** | 03/12/2026 | Ajout de hautes herbes ondulantes au vent et de fleurs sauvages sur les prairies du Front et du Domaine |
 | **[v0.12.0](v0.12.0-sanctuaire-statique-menu-epure-ferronnerie.md)** | 03/12/2026 | Sanctuaire de Soin 100% statique corrigé (+ croix vertes), suppression jauge Soutien (recharge 2m30), menu supérieur épuré (blocs verticaux + écrou Paramètres) et bordures pierre/ferronnerie |

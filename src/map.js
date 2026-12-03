@@ -9,6 +9,7 @@ window.GameMap = (function () {
   const elevation = [];
   const walkable = [];
   const blocksVision = [];
+  const isTreeGrid = []; // Lookup O(1) pour la furtivité en forêt (perf FPS !)
   const fog = [];
   const props = [];
   const buildings = [];
@@ -102,6 +103,7 @@ window.GameMap = (function () {
     elevation.length = 0;
     walkable.length = 0;
     blocksVision.length = 0;
+    isTreeGrid.length = 0;
     fog.length = 0;
     props.length = 0;
     buildings.length = 0;
@@ -112,6 +114,7 @@ window.GameMap = (function () {
       const elRow = [];
       const wRow = [];
       const vRow = [];
+      const tRow = [];
       const fRow = [];
       const riverCenter = 45 + Math.round(Math.sin(y * 0.18) * 2.6);
 
@@ -130,12 +133,14 @@ window.GameMap = (function () {
         elRow.push(0);
         wRow.push(canWalk);
         vRow.push(false);
+        tRow.push(false);
         fRow.push(0);
       }
       grid.push(row);
       elevation.push(elRow);
       walkable.push(wRow);
       blocksVision.push(vRow);
+      isTreeGrid.push(tRow);
       fog.push(fRow);
     }
 
@@ -270,6 +275,7 @@ window.GameMap = (function () {
           props.push({ type: 'tree', tx: x, ty: y });
           walkable[y][x] = false;
           blocksVision[y][x] = true;
+          isTreeGrid[y][x] = true;
         } else if (seededRandom(x + 23, y + 11) > 0.985 && x > 4 && x < WIDTH - 4) {
           props.push({ type: 'rock', tx: x, ty: y });
           walkable[y][x] = false;
@@ -354,11 +360,11 @@ window.GameMap = (function () {
     const tx = Math.floor(wx / TILE);
     const ty = Math.floor(wy / TILE);
     for (let dy = -1; dy <= 1; dy++) {
+      const ny = ty + dy;
+      if (ny < 0 || ny >= HEIGHT) continue;
       for (let dx = -1; dx <= 1; dx++) {
-        const nx = tx + dx, ny = ty + dy;
-        if (nx >= 0 && ny >= 0 && nx < WIDTH && ny < HEIGHT && blocksVision[ny][nx]) {
-          if (props.some((p) => p.type === 'tree' && p.tx === nx && p.ty === ny)) return true;
-        }
+        const nx = tx + dx;
+        if (nx >= 0 && nx < WIDTH && isTreeGrid[ny][nx]) return true;
       }
     }
     return false;
@@ -420,8 +426,7 @@ window.GameMap = (function () {
       }
     }
 
-    const nightPenalty = window.GameEngine && window.GameEngine.state.round === 3 ? 0.8 : 1.0;
-
+    // La nuit est purement visuelle : AUCUNE pénalité de visibilité !
     for (const reg of regiments) {
       if (!reg.alive || reg.team !== 'ally') continue;
       const tx = Math.max(0, Math.min(WIDTH - 1, Math.floor(reg.x / TILE)));
@@ -432,7 +437,7 @@ window.GameMap = (function () {
         ? window.GameEngine.getUnitPassiveMods(reg.typeId).visionBonus
         : 0;
       const garrisonBonus = reg.garrisonId ? 3.5 : 0;
-      const effectiveRadius = (baseVision + passiveVision + garrisonBonus + elev * 3.5) * nightPenalty;
+      const effectiveRadius = baseVision + passiveVision + garrisonBonus + elev * 3.5;
       revealCircleWithLOS(tx, ty, effectiveRadius, elev + (reg.garrisonId ? 1 : 0));
     }
 

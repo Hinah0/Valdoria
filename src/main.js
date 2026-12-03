@@ -229,6 +229,9 @@
     const dx = Math.round((56 - dw) / 2);
     const dy = Math.round((56 - dh) / 2);
     portraitCtx.drawImage(sprite, dx, dy, dw, dh);
+    if (reg.team === 'ally' && window.Sprites.drawUpgradeOverlays) {
+      window.Sprites.drawUpgradeOverlays(portraitCtx, reg.typeId, window.GameEngine.state.unlockedPassives, dx, dy, dw, dh);
+    }
   }
 
   function applyStanceToSelected(stanceId) {

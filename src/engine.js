@@ -63,6 +63,8 @@ window.GameEngine = (function () {
     gameMode: 'coop', // 'coop' (PvE Infini Roguelike) | 'pvp' (3 manches courtes)
     round: 1,
     maxRounds: 3, // utilisé uniquement en PvP ; en PvE c'est infini !
+    ambiance: 'clear', // Aléatoire par manche : 'clear' (Normal) | 'snow' (Neige) | 'night' (Nuit purement visuelle)
+    fogTimer: 0,
     bestRound: Number(localStorage.getItem(BEST_ROUND_KEY) || 1),
     phase: 'deployment', // 'deployment' | 'playing' | 'round_transition' | 'victory' | 'defeat'
     deployTimer: 30,
@@ -461,6 +463,11 @@ window.GameEngine = (function () {
     }));
   }
 
+  function pickRandomAmbiance() {
+    const pool = ['clear', 'snow', 'night'];
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
   function resetBattle(mode) {
     if (mode) state.gameMode = mode;
     nextRegimentId = 1;
@@ -476,6 +483,8 @@ window.GameEngine = (function () {
     state.paused = false;
     state.time = 0;
     state.round = 1;
+    state.ambiance = pickRandomAmbiance();
+    state.fogTimer = 0;
     state.phase = 'deployment';
     state.deployTimer = 30;
     state.commanderPlayer = 1;
@@ -674,6 +683,7 @@ window.GameEngine = (function () {
       return;
     }
     state.roguelikeDraft = null;
+    state.ambiance = pickRandomAmbiance();
     state.phase = 'deployment';
     state.deployTimer = 30;
     spawnRoundEnemies(state.round);
@@ -1313,7 +1323,11 @@ window.GameEngine = (function () {
         state.effects[i].timer -= dt;
         if (state.effects[i].timer <= 0) state.effects.splice(i, 1);
       }
-      window.GameMap.updateFogOfWar(state.regiments, state.activeStrikes, state.capturePoints);
+      state.fogTimer += dt;
+      if (state.fogTimer >= 0.15) {
+        state.fogTimer = 0;
+        window.GameMap.updateFogOfWar(state.regiments, state.activeStrikes, state.capturePoints);
+      }
       if (state.deployTimer <= 0) {
         launchCombatFromDeployment();
       }
@@ -2005,8 +2019,12 @@ window.GameEngine = (function () {
       if (state.pings[i].timer <= 0) state.pings.splice(i, 1);
     }
 
-    // 7b. Mise à jour du Brouillard de guerre & Champ de vision
-    window.GameMap.updateFogOfWar(state.regiments, state.activeStrikes, state.capturePoints);
+    // 7b. Mise à jour du Brouillard de guerre cadencée (~7 Hz pour un 60 FPS ultra stable !)
+    state.fogTimer += dt;
+    if (state.fogTimer >= 0.15) {
+      state.fogTimer = 0;
+      window.GameMap.updateFogOfWar(state.regiments, state.activeStrikes, state.capturePoints);
+    }
 
     // 8. Fin de manche UNIQUEMENT quand le camp adverse a épuisé son Cap de génération ET toutes ses unités sur la carte !
     const aliveAllies = state.regiments.filter((r) => r.alive && r.team === 'ally').length;
@@ -2143,6 +2161,7 @@ window.GameEngine = (function () {
       t: Math.round(state.time * 100) / 100,
       p: state.paused ? 1 : 0,
       rd: state.round,
+      am: state.ambiance,
       ph: state.phase,
       dt: Math.ceil(state.deployTimer || 0),
       out: state.outcome,
@@ -2249,6 +2268,7 @@ window.GameEngine = (function () {
     state.time = snap.t;
     state.paused = !!snap.p;
     state.round = snap.rd;
+    if (snap.am) state.ambiance = snap.am;
     state.phase = snap.ph;
     state.deployTimer = snap.dt ?? state.deployTimer;
     state.outcome = snap.out;
