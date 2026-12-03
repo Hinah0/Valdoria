@@ -379,7 +379,7 @@ window.Renderer = (function () {
       ctx.fillStyle = 'rgba(18, 15, 12, 0.88)';
       ctx.fillRect(p.x - 42, p.y - 20 * z - 15, 84, 13);
       ctx.fillStyle = '#fde68a';
-      ctx.font = 'bold 9px Cinzel, Georgia, serif';
+      ctx.font = 'bold 10px MedievalSharp, Georgia, serif';
       ctx.textAlign = 'center';
       ctx.fillText(`${cp.icon} ${cp.name}`, p.x, p.y - 20 * z - 5);
     }
@@ -607,7 +607,7 @@ window.Renderer = (function () {
       ctx.fillStyle = 'rgba(18, 15, 12, 0.9)';
       ctx.fillRect(ip.x - 42, ip.y - 26, 84, 13);
       ctx.fillStyle = ping.color;
-      ctx.font = 'bold 9px Cinzel, Georgia, serif';
+      ctx.font = 'bold 10px MedievalSharp, Georgia, serif';
       ctx.textAlign = 'center';
       ctx.fillText(ping.label, ip.x, ip.y - 16);
     }
@@ -629,6 +629,22 @@ window.Renderer = (function () {
       ctx.fillStyle = reg.team === 'ally' ? (reg.def.isFused ? '#a78bfa' : '#4ade80') : '#f87171';
       ctx.fillRect(bx, by, Math.max(1, Math.round(barW * hpRatio)), 4);
 
+      // Barre claire d'avancement de visée / lancement d'attaque au-dessus du régiment (unités à distance)
+      if (reg.def.windup > 0) {
+        let maxW = 0;
+        for (const s of reg.soldiers) {
+          if (s.alive && s.windup > maxW) maxW = s.windup;
+        }
+        if (maxW > 0.02) {
+          const wRatio = Math.min(1, maxW / reg.def.windup);
+          const wy = by - 7;
+          ctx.fillStyle = 'rgba(16, 11, 7, 0.92)';
+          ctx.fillRect(bx - 1, wy - 1, barW + 2, 5);
+          ctx.fillStyle = reg.team === 'ally' ? '#facc15' : '#fb923c';
+          ctx.fillRect(bx, wy, Math.max(2, Math.round(barW * wRatio)), 3);
+        }
+      }
+
       if ((reg.morale ?? 100) < 95) {
         ctx.fillStyle = reg.routed ? '#f97316' : '#38bdf8';
         ctx.fillRect(bx, by + 5, Math.max(1, Math.round(barW * ((reg.morale ?? 100) / 100))), 2);
@@ -636,7 +652,7 @@ window.Renderer = (function () {
 
       if (reg.garrisonId || reg.routed || (reg.isStealthed && reg.team === 'ally')) {
         ctx.fillStyle = reg.garrisonId ? '#fde68a' : reg.routed ? '#fb923c' : '#86efac';
-        ctx.font = 'bold 9px Cinzel, Georgia, serif';
+        ctx.font = 'bold 10px MedievalSharp, Georgia, serif';
         ctx.textAlign = 'center';
         ctx.fillText(reg.garrisonId ? '🏠 GARNISON' : reg.routed ? '⚠️ DÉROUTE' : '🌿 FURTIF', rp.x, by - 4);
       }
@@ -832,7 +848,7 @@ window.Renderer = (function () {
         ctx.fillStyle = 'rgba(18, 14, 10, 0.9)';
         ctx.fillRect(pw.x - 56, pw.y - 48, 112, 14);
         ctx.fillStyle = '#67e8f9';
-        ctx.font = 'bold 9px Cinzel, Georgia, serif';
+        ctx.font = 'bold 10px MedievalSharp, Georgia, serif';
         ctx.textAlign = 'center';
         ctx.fillText('🌀 PORTAIL VERS LE FRONT', pw.x, pw.y - 38);
       } else if (item.kind === 'building') {
@@ -857,7 +873,7 @@ window.Renderer = (function () {
           ctx.fillStyle = 'rgba(18, 14, 10, 0.88)';
           ctx.fillRect(c.x - 22, c.y - 44, 44, 12);
           ctx.fillStyle = '#fde047';
-          ctx.font = 'bold 9px Cinzel, Georgia, serif';
+          ctx.font = 'bold 10px MedievalSharp, Georgia, serif';
           ctx.textAlign = 'center';
           ctx.fillText(`+${rate}/s${onVein ? '★' : ''}`, c.x, c.y - 35);
         }
@@ -895,7 +911,7 @@ window.Renderer = (function () {
     ctx.lineWidth = 1.5;
     ctx.strokeRect(12, 12, 315, 28);
     ctx.fillStyle = '#fde68a';
-    ctx.font = 'bold 12px Cinzel, Georgia, serif';
+    ctx.font = 'bold 13px MedievalSharp, Georgia, serif';
     ctx.textAlign = 'left';
     ctx.fillText('🏰 DOMAINE 3D (Backlane) — Placez vos bâtiments', 20, 30);
   }

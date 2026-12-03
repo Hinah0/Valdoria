@@ -955,7 +955,8 @@
         rightDrag.moved = true;
       }
       if (rightDrag.moved) {
-        window.Renderer.camera.yaw += dx * 0.008;
+        // Sens naturel : glisser vers la droite tourne la vue vers la droite
+        window.Renderer.camera.yaw -= dx * 0.008;
         window.Renderer.camera.pitch = Math.max(
           window.Renderer.camera.minPitch,
           Math.min(window.Renderer.camera.maxPitch, window.Renderer.camera.pitch + dy * 0.003)
