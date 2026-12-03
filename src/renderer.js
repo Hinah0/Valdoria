@@ -417,7 +417,7 @@ window.Renderer = (function () {
           // Collecte des hautes herbes, fleurs & buissons Grass Land (dessinés en lot pour des FPS fluides !)
           if (!isSnow && g === 'grass' && f === 2) {
             const rnd = M.seededRandom(x + 31, y + 17);
-            if (rnd > 0.945 && !M.isTreeGrid[y][x]) {
+            if (rnd > 0.945 && (!M.isTreeGrid || !M.isTreeGrid[y][x])) {
               const p = project(wx + 8, wy + 8, elev);
               bushBatch.push(p.x, p.y, rnd > 0.972 ? 1 : 0);
             } else if (rnd > 0.62) {

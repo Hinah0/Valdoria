@@ -607,6 +607,7 @@ window.GameMap = (function () {
     elevation,
     walkable,
     blocksVision,
+    isTreeGrid,
     fog,
     props,
     buildings,

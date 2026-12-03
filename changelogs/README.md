@@ -4,6 +4,7 @@ Retrouvez ici toutes les évolutions du jeu, classées de la plus récente à la
 
 | Version | Date | Résumé |
 | :--- | :--- | :--- |
+| **[v0.16.1](v0.16.1-correctif-ecran-noir.md)** | 03/12/2026 | Correctif immédiat de l'écran noir sur la carte suite à l'ajout des buissons *Grass Land* |
 | **[v0.16.0](v0.16.0-nouveaux-monstres-decors-grass-land-et-identite-unites.md)** | 03/12/2026 | Ajout de 2 nouveaux monstres ennemis animés (**Démon Écarlate** & **Abomination de Sang**), intégration des arbres, rochers, buissons fleuris et textures de sol *Grass Land*, et séparation claire des skins Fantassins / Archers |
 | **[v0.15.0](v0.15.0-assets-personnages-et-ui-medievale.md)** | 03/12/2026 | Intégration des assets libres de droit : sprites animés Soldat & Orc (repos/marche/attaque/arc + flèches), cadres en bois doré pour les portraits/menus/cartes, plaques en bois, gemme blason et barre de vie Dragon sur les Boss |
 | **[v0.14.0](v0.14.0-optimisation-fps-skins-upgrades-et-ambiances.md)** | 03/12/2026 | Optimisation majeure des FPS (minimap en cache, brouillard & herbes optimisés), pixel art des unités enrichi avec upgrades visibles sur le skin, suppression de la pluie et ambiances aléatoires (Normal, Neige, Nuit purement visuelle) |
