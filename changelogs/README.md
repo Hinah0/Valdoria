@@ -1,0 +1,10 @@
+# 📜 Historique des mises à jour — Valdoria
+
+Retrouvez ici toutes les évolutions du jeu, classées de la plus récente à la plus ancienne.
+
+| Version | Date | Résumé |
+| :--- | :--- | :--- |
+| **[v0.4.0](v0.4.0-backlane-portail-et-cap-or.md)** | 03/12/2026 | Carte Backlane « Le Domaine », bâtiments constructibles, Portail vers le Front et Cap d'Or par manche |
+| **[v0.3.0](v0.3.0-passifs-rythme-et-ui.md)** | 02/12/2026 | Améliorations passives temporisées par unité, rythme plus posé (PV+, vitesse-), sons et fiche portrait |
+| **[v0.2.0](v0.2.0-topographie-et-brouillard.md)** | 02/12/2026 | Grande carte 72×44, topographie (collines/falaises/rampes), champ de vision, brouillard de guerre, minimap et mode App Windows (PWA) |
+| **[v0.1.0](v0.1.0-base-et-coop.md)** | 02/12/2026 | Première base jouable : Pixel Art 2D, 3 postures, fusions, 2 rôles (Commandant/Intendant), Switch, soutiens directs et multijoueur en ligne |
