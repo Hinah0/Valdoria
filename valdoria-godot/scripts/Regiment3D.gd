@@ -8,6 +8,8 @@ extends Node3D
 # - Auto-attaque à portée, visée à distance (~1s), furtivité en forêt, bonus Rempart, soin qui ranime
 
 static var _model_cache: Dictionary = {}
+static var _anim_lib_loaded := false
+static var _shared_anim_lib: AnimationLibrary = null
 
 var reg_id: int = 0
 var type_id: String = "infantry"
@@ -23,13 +25,29 @@ var cohesion_bonus: bool = false
 var is_stealthed: bool = false
 var stealth_reveal_timer: float = 0.0
 var rally_buff_timer: float = 0.0
+var frost_timer: float = 0.0
 var revive_pool: float = 0.0
 
-var soldiers: Array[Dictionary] = [] # {node, hp, max_hp, alive, cd, windup, offset, phase, flash, upgrade_mesh}
+var soldiers: Array[Dictionary] = [] # {node, hp, max_hp, alive, cd, windup, offset, phase, upgrade_mesh, anim_player, cur_anim}
 var sel_ring: MeshInstance3D
 var range_ring: MeshInstance3D
 var aura_ring: MeshInstance3D
 var torch_light: OmniLight3D
+
+const WEAPON_BY_UNIT := {
+	"infantry": ["res://assets/models/sword_1handed.gltf", "res://assets/models/shield_badge_color.gltf"],
+	"knight": ["res://assets/models/sword_2handed_color.gltf", "res://assets/models/shield_square_color.gltf"],
+	"archer": ["res://assets/models/bow_withString.gltf", ""],
+	"pikeman": ["res://assets/models/axe_2handed.gltf", ""],
+	"mage": ["res://assets/models/staff.gltf", "res://assets/models/spellbook_open.gltf"],
+	"healer": ["res://assets/models/staff.gltf", ""],
+	"witcher": ["res://assets/models/dagger.gltf", "res://assets/models/sword_1handed.gltf"],
+	"orc_infantry": ["res://assets/models/axe_1handed.gltf", "res://assets/models/shield_round_barbarian.gltf"],
+	"orc_archer": ["res://assets/models/bow.gltf", ""],
+	"demon": ["res://assets/models/axe_2handed.gltf", ""],
+	"blood_monster": ["res://assets/models/axe_2handed.gltf", ""],
+	"warlord_boss": ["res://assets/models/sword_2handed.gltf", "res://assets/models/shield_spikes.gltf"],
+}
 
 func setup(id: int, p_type_id: String, start_pos: Vector3, p_stance: String, world: BattleWorld3D, hp_scale: float = 1.0) -> void:
 	reg_id = id
@@ -45,6 +63,8 @@ func setup(id: int, p_type_id: String, start_pos: Vector3, p_stance: String, wor
 	var gap := 1.45
 
 	var scene := _get_model_scene(def["model"])
+	_ensure_shared_animations()
+	var weap_pair: Array = WEAPON_BY_UNIT.get(type_id, ["", ""])
 	for i in range(count):
 		var c := i % cols
 		var r := i / cols
@@ -53,11 +73,14 @@ func setup(id: int, p_type_id: String, start_pos: Vector3, p_stance: String, wor
 		snode.position = off
 		add_child(snode)
 
+		var anim_p: AnimationPlayer = null
 		if scene:
 			var inst: Node3D = scene.instantiate()
 			inst.scale = Vector3.ONE * float(def.get("scale", 0.75))
 			_tint_node(inst, def.get("tint", Color.WHITE))
 			snode.add_child(inst)
+			_attach_weapons(inst, weap_pair[0], weap_pair[1])
+			anim_p = _setup_anim_player(inst)
 		else:
 			var cap := MeshInstance3D.new()
 			var cm := CapsuleMesh.new()
@@ -97,6 +120,8 @@ func setup(id: int, p_type_id: String, start_pos: Vector3, p_stance: String, wor
 			"offset": off,
 			"phase": randf_range(0.0, TAU),
 			"upgrade_mesh": upg,
+			"anim_player": anim_p,
+			"cur_anim": "",
 		})
 
 	# Anneau de sélection doré au sol
@@ -126,6 +151,8 @@ func setup(id: int, p_type_id: String, start_pos: Vector3, p_stance: String, wor
 		add_child(torch_light)
 
 static func _get_model_scene(path: String) -> PackedScene:
+	if path == "":
+		return null
 	if _model_cache.has(path):
 		return _model_cache[path]
 	var res := load(path)
@@ -133,6 +160,118 @@ static func _get_model_scene(path: String) -> PackedScene:
 		_model_cache[path] = res
 		return res
 	return null
+
+static func _ensure_shared_animations() -> void:
+	if _anim_lib_loaded:
+		return
+	_anim_lib_loaded = true
+	_shared_anim_lib = AnimationLibrary.new()
+	for anim_path in ["res://assets/models/Rig_Medium_General.glb", "res://assets/models/Rig_Medium_MovementBasic.glb"]:
+		var sc := _get_model_scene(anim_path)
+		if sc == null:
+			continue
+		var tmp := sc.instantiate()
+		var ap := _find_anim_player(tmp)
+		if ap:
+			for aname in ap.get_animation_list():
+				if not _shared_anim_lib.has_animation(aname):
+					var anim := ap.get_animation(aname).duplicate()
+					var low := aname.to_lower()
+					if low.contains("idle") or low.contains("walk") or low.contains("run"):
+						anim.loop_mode = Animation.LOOP_LINEAR
+					_shared_anim_lib.add_animation(aname, anim)
+		tmp.free()
+
+static func _find_anim_player(n: Node) -> AnimationPlayer:
+	if n is AnimationPlayer:
+		return n as AnimationPlayer
+	for c in n.get_children():
+		var found := _find_anim_player(c)
+		if found:
+			return found
+	return null
+
+static func _find_skeleton(n: Node) -> Skeleton3D:
+	if n is Skeleton3D:
+		return n as Skeleton3D
+	for c in n.get_children():
+		var found := _find_skeleton(c)
+		if found:
+			return found
+	return null
+
+func _setup_anim_player(inst: Node3D) -> AnimationPlayer:
+	var ap := _find_anim_player(inst)
+	if ap == null:
+		ap = AnimationPlayer.new()
+		inst.add_child(ap)
+	if _shared_anim_lib and not ap.has_animation_library("kk"):
+		ap.add_animation_library("kk", _shared_anim_lib)
+	_play_best_anim(ap, "idle")
+	return ap
+
+func _play_best_anim(ap: AnimationPlayer, kind: String) -> void:
+	if ap == null or not is_instance_valid(ap):
+		return
+	var list := ap.get_animation_list()
+	var pick := ""
+	for an in list:
+		var low := an.to_lower()
+		if kind == "walk" and (low.contains("walking_a") or low.contains("running_a") or low.contains("walk") or low.contains("run")):
+			pick = an
+			break
+		elif kind == "attack" and (low.contains("interact") or low.contains("hit") or low.contains("attack") or low.contains("jump")):
+			pick = an
+			break
+		elif kind == "idle" and low.contains("idle"):
+			pick = an
+			break
+	if pick != "" and ap.current_animation != pick:
+		ap.play(pick, 0.15)
+
+func play_anim_state(state_name: String) -> void:
+	for s in soldiers:
+		if not s["alive"]:
+			continue
+		if s["cur_anim"] != state_name:
+			s["cur_anim"] = state_name
+			_play_best_anim(s["anim_player"], state_name)
+
+func trigger_attack_lunge(s: Dictionary) -> void:
+	var sn: Node3D = s["node"]
+	if not is_instance_valid(sn):
+		return
+	_play_best_anim(s["anim_player"], "attack")
+	var tw := create_tween()
+	tw.tween_property(sn, "scale", Vector3(1.16, 0.94, 1.16), 0.10)
+	tw.tween_property(sn, "scale", Vector3.ONE, 0.14)
+
+func _attach_weapons(inst: Node3D, right_path: String, left_path: String) -> void:
+	var skel := _find_skeleton(inst)
+	if right_path != "":
+		var rsc := _get_model_scene(right_path)
+		if rsc:
+			var wnode: Node3D = rsc.instantiate()
+			if skel and skel.find_bone("handslot.r") >= 0:
+				var ba := BoneAttachment3D.new()
+				ba.bone_name = "handslot.r"
+				skel.add_child(ba)
+				ba.add_child(wnode)
+			else:
+				wnode.position = Vector3(-0.55, 0.95, 0.25)
+				inst.add_child(wnode)
+	if left_path != "":
+		var lsc := _get_model_scene(left_path)
+		if lsc:
+			var lnode: Node3D = lsc.instantiate()
+			if skel and skel.find_bone("handslot.l") >= 0:
+				var ba := BoneAttachment3D.new()
+				ba.bone_name = "handslot.l"
+				skel.add_child(ba)
+				ba.add_child(lnode)
+			else:
+				lnode.position = Vector3(0.55, 0.95, 0.25)
+				inst.add_child(lnode)
 
 func _tint_node(node: Node, tint: Color) -> void:
 	if tint == Color.WHITE:

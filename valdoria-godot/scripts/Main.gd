@@ -7,8 +7,11 @@ extends Node3D
 var world: BattleWorld3D
 var rts_cam: RTSCamera
 var overlay_2d: Overlay2D
+var sfx: Sound3D
+var net: NetManager
 var units_root: Node3D
 var fx_root: Node3D
+var spell_preview_ring: MeshInstance3D
 
 var regiments: Array[Regiment3D] = []
 var projectiles: Array[Dictionary] = []
@@ -37,8 +40,14 @@ var active_relics: Array[String] = []
 var draft_choices: Array[String] = []
 var draft_rerolled: Array[bool] = [false, false, false]
 var draft_picked := -1
-var support_cds := {"volley": 0.0, "dragon": 0.0, "horn": 0.0}
+var support_cds := {"volley": 0.0, "dragon": 0.0, "horn": 0.0, "frost": 0.0}
 var pending_support := ""
+var net_sync_timer := 0.0
+var lobby_overlay: ColorRect
+var lbl_lobby_status: Label
+var ip_input: LineEdit
+var btn_sound_toggle: Button
+var lbl_net_badge: Label
 
 # Contrôles souris
 var left_drag_start := Vector2.ZERO
@@ -91,6 +100,30 @@ func _ready() -> void:
 	rts_cam = RTSCamera.new()
 	add_child(rts_cam)
 
+	sfx = Sound3D.new()
+	add_child(sfx)
+
+	net = NetManager.new()
+	add_child(net)
+	net.status_changed.connect(_on_net_status_changed)
+
+	# Cercle 3D de prévisualisation de ciblage pour les sorts (suit la souris au sol !)
+	spell_preview_ring = MeshInstance3D.new()
+	var pt := TorusMesh.new()
+	pt.inner_radius = 8.6
+	pt.outer_radius = 9.2
+	spell_preview_ring.mesh = pt
+	var pmat := StandardMaterial3D.new()
+	pmat.albedo_color = Color(1.0, 0.72, 0.22, 0.85)
+	pmat.emission_enabled = true
+	pmat.emission = Color(1.0, 0.65, 0.15)
+	pmat.emission_energy_multiplier = 2.0
+	pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	spell_preview_ring.material_override = pmat
+	spell_preview_ring.visible = false
+	add_child(spell_preview_ring)
+
 	_build_ui()
 	_start_new_game()
 
@@ -107,7 +140,7 @@ func _start_new_game() -> void:
 	next_bld_id = 1
 	round_num = 1
 	gold = 180.0
-	support_cds = {"volley": 0.0, "dragon": 0.0, "horn": 0.0}
+	support_cds = {"volley": 0.0, "dragon": 0.0, "horn": 0.0, "frost": 0.0}
 	domain_buildings.append({"id": next_bld_id, "type_id": "mine", "progress": 0.0, "paused": false})
 	next_bld_id += 1
 
@@ -212,6 +245,18 @@ func _process(delta: float) -> void:
 		if banner_timer <= 0.0:
 			lbl_banner.visible = false
 
+	# Prévisualisation 3D au sol quand un sort est en cours de ciblage
+	if spell_preview_ring:
+		spell_preview_ring.visible = pending_support != ""
+		if spell_preview_ring.visible:
+			var gpos := rts_cam.screen_to_ground(get_viewport().get_mouse_position(), world)
+			spell_preview_ring.position = gpos + Vector3(0, 0.25, 0)
+
+	# En multijoueur, seul l'hôte (J1) simule le combat ; l'invité (J2) reçoit l'état synchronisé par RPC
+	if net.is_online and not net.is_host:
+		_refresh_hud()
+		return
+
 	if paused or phase == "draft" or phase == "defeat":
 		return
 
@@ -221,6 +266,7 @@ func _process(delta: float) -> void:
 		_update_regiment_movement_only(delta)
 		if deploy_timer <= 0.0:
 			_launch_combat()
+		_maybe_broadcast_net_state(delta)
 		return
 
 	# Phase de combat active
@@ -236,6 +282,7 @@ func _process(delta: float) -> void:
 	_update_projectiles(delta)
 	_update_fire_zones(delta)
 	_check_round_end()
+	_maybe_broadcast_net_state(delta)
 	_refresh_hud()
 
 func _update_regiment_movement_only(delta: float) -> void:
@@ -311,6 +358,8 @@ func _update_regiments_combat(delta: float) -> void:
 
 		if r.rally_buff_timer > 0.0:
 			r.rally_buff_timer = maxf(0.0, r.rally_buff_timer - delta)
+		if r.frost_timer > 0.0:
+			r.frost_timer = maxf(0.0, r.frost_timer - delta)
 		if r.stealth_reveal_timer > 0.0:
 			r.stealth_reveal_timer = maxf(0.0, r.stealth_reveal_timer - delta)
 
@@ -344,7 +393,8 @@ func _update_regiments_combat(delta: float) -> void:
 			var hrate := float(r.def.get("heal_per_sec", 18.0)) * (1.5 if unlocked_passives.has("hea_sanctuary") else 1.0)
 			for a in regiments:
 				if a.alive and a.team == r.team and a != r and a.position.distance_to(r.position) <= hrad:
-					a.heal_and_revive(hrate * delta)
+					if a.heal_and_revive(hrate * delta) and randf() < delta * 2.2:
+						Effects3D.spawn_heal_sparkle(fx_root, a.position)
 			r.update_visual_upgrades(_has_any_passive(r.type_id), night, 0.0)
 			continue
 
@@ -352,6 +402,7 @@ func _update_regiments_combat(delta: float) -> void:
 		r.update_visual_upgrades(_has_any_passive(r.type_id), night, eff_range)
 
 		var moving := _step_regiment_move(r, delta)
+		r.play_anim_state("walk" if moving else "idle")
 
 		# Auto-attaque dès qu'un ennemi visible est à portée (ou poursuite en posture Attaque)
 		if r.stance == "retreat":
@@ -452,7 +503,10 @@ func _fire_soldier_attack(attacker: Regiment3D, s: Dictionary, target: Regiment3
 			cd_mult *= 0.78
 		if attacker.cohesion_bonus and attacker.type_id == "archer":
 			cd_mult *= 0.85
+	if attacker.frost_timer > 0.0:
+		cd_mult *= 1.55
 	s["cd"] = float(attacker.def.get("cooldown", 1.1)) * cd_mult * randf_range(0.92, 1.08)
+	attacker.trigger_attack_lunge(s)
 
 	var dmg := _get_eff_damage(attacker)
 	var elev_diff := world.get_elevation_level(attacker.position.x, attacker.position.z) - world.get_elevation_level(target.position.x, target.position.z)
@@ -484,6 +538,8 @@ func _fire_soldier_attack(attacker: Regiment3D, s: Dictionary, target: Regiment3
 			pnode.add_child(fl)
 		fx_root.add_child(pnode)
 
+		if attacker.team == "ally":
+			sfx.play("fire" if is_fire else "bow")
 		projectiles.append({
 			"node": pnode, "start": start_p, "end": end_p, "t": 0.0,
 			"dur": clampf(start_p.distance_to(end_p) / (24.0 if is_fire else 32.0), 0.2, 1.1),
@@ -492,6 +548,9 @@ func _fire_soldier_attack(attacker: Regiment3D, s: Dictionary, target: Regiment3
 			"burns_forest": attacker.team == "ally" and attacker.type_id == "mage" and unlocked_passives.has("mag_wildfire"),
 		})
 	else:
+		if attacker.team == "ally":
+			sfx.play("sword")
+		Effects3D.spawn_hit_spark(fx_root, target.position, Color(1.0, 0.85, 0.35) if attacker.team == "ally" else Color(1.0, 0.35, 0.35))
 		var armor_b := _relic_sum("all_armor") if target.team == "ally" else 0.0
 		var splash := float(attacker.def.get("splash", 0.0))
 		if splash > 0.0:
@@ -508,6 +567,7 @@ func _update_projectiles(delta: float) -> void:
 		var node: Node3D = p["node"]
 		if p["t"] >= 1.0:
 			if p["splash"] > 0.0:
+				Effects3D.spawn_fire_explosion(fx_root, p["end"], p["splash"])
 				_apply_splash(p["end"], p["splash"], p["dmg"], p["team"])
 			elif is_instance_valid(p["target"]) and p["target"].alive:
 				var armor_b := _relic_sum("all_armor") if p["target"].team == "ally" else 0.0
@@ -791,22 +851,49 @@ func _issue_right_click_order(screen_pos: Vector2, append_queue: bool) -> void:
 func _trigger_support_at(pos: Vector3) -> void:
 	var sid := pending_support
 	pending_support = ""
+	if net.is_online and not net.is_host:
+		rpc_id(1, "rpc_cast_support", sid, pos)
+		return
+	_execute_support(sid, pos)
+
+@rpc("any_peer", "call_local", "reliable")
+func rpc_cast_support(sid: String, pos: Vector3) -> void:
+	if net.is_online and not net.is_host:
+		return
+	_execute_support(sid, pos)
+
+func _execute_support(sid: String, pos: Vector3) -> void:
 	if support_cds.get(sid, 1.0) > 0.0:
 		return
 	support_cds[sid] = 150.0 # Recharge 2m30 !
 	if sid == "volley":
-		_apply_splash(pos, 9.0, 95.0, "ally")
+		Effects3D.spawn_arrow_volley(fx_root, pos, 9.5)
+		sfx.play("bow")
+		_apply_splash(pos, 9.5, 105.0, "ally")
 		_show_banner("Volée de Flèches déclenchée !", 2.4)
 	elif sid == "dragon":
-		_apply_splash(pos, 11.0, 140.0, "ally")
-		_spawn_fire_zone(pos, 8.5, "ally", 22.0, 6.0)
-		world.burn_forest_at(pos, 9.0)
+		Effects3D.spawn_dragon_flyby(fx_root, pos)
+		sfx.play("fire")
+		_apply_splash(pos, 11.5, 150.0, "ally")
+		_spawn_fire_zone(pos, 8.8, "ally", 24.0, 6.0)
+		world.burn_forest_at(pos, 9.5)
 		_show_banner("SOUFFLE DE DRAGON !", 2.8)
-	elif sid == "horn":
+	elif sid == "frost":
+		Effects3D.spawn_frost_nova(fx_root, pos, 10.5)
+		sfx.play("frost")
 		for r in regiments:
-			if r.alive and r.team == "ally" and r.position.distance_to(pos) <= 13.0:
+			if r.alive and r.team == "enemy" and r.position.distance_to(pos) <= 10.8:
+				r.frost_timer = 6.5
+				r.apply_damage(45.0, 0.0, 1.0)
+		_show_banner("TEMPÊTE DE GIVRE ! Ennemis gelés (-50% vitesse) !", 2.6)
+	elif sid == "horn":
+		Effects3D.spawn_rally_wave(fx_root, pos, 13.0)
+		sfx.play("horn")
+		for r in regiments:
+			if r.alive and r.team == "ally" and r.position.distance_to(pos) <= 13.5:
 				r.rally_buff_timer = 8.0
-				r.heal_and_revive(80.0)
+				r.heal_and_revive(90.0)
+				Effects3D.spawn_heal_sparkle(fx_root, r.position)
 		_show_banner("Cor de Ralliement ! Troupes soignées & boostées !", 2.5)
 	_refresh_hud()
 
@@ -879,6 +966,8 @@ func _get_eff_damage(r: Regiment3D) -> float:
 
 func _get_eff_speed(r: Regiment3D) -> float:
 	var spd := float(r.def.get("speed", 6.0))
+	if r.frost_timer > 0.0:
+		spd *= 0.50
 	if r.stance == "retreat":
 		spd *= 1.28
 	if r.team == "ally":
@@ -992,6 +1081,24 @@ func _build_ui() -> void:
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_hb.add_child(spacer)
+
+	lbl_net_badge = Label.new()
+	lbl_net_badge.text = "Solo"
+	lbl_net_badge.add_theme_color_override("font_color", Color(0.65, 0.88, 0.72))
+	top_hb.add_child(lbl_net_badge)
+
+	var btn_multi := Button.new()
+	btn_multi.text = "Multijoueur"
+	btn_multi.pressed.connect(func(): lobby_overlay.visible = not lobby_overlay.visible)
+	top_hb.add_child(btn_multi)
+
+	btn_sound_toggle = Button.new()
+	btn_sound_toggle.text = "Son : ON"
+	btn_sound_toggle.pressed.connect(func():
+		sfx.muted = not sfx.muted
+		btn_sound_toggle.text = "Son : OFF" if sfx.muted else "Son : ON"
+	)
+	top_hb.add_child(btn_sound_toggle)
 
 	var btn_gear := Button.new()
 	btn_gear.text = "Paramètres"
@@ -1142,7 +1249,7 @@ func _build_ui() -> void:
 	sup_title.text = "SOUTIENS (Recharge 2m30)"
 	sup_title.add_theme_color_override("font_color", Color(0.82, 0.68, 1.0))
 	right_vb.add_child(sup_title)
-	for sp in [["volley", "Volée de Flèches"], ["dragon", "Souffle de Dragon"], ["horn", "Cor de Ralliement"]]:
+	for sp in [["volley", "Volée de Flèches"], ["dragon", "Souffle de Dragon"], ["frost", "Tempête de Givre"], ["horn", "Cor de Ralliement"]]:
 		var sbtn := Button.new()
 		sbtn.text = sp[1]
 		var sid: String = sp[0]
@@ -1181,6 +1288,142 @@ func _build_ui() -> void:
 	btn_next_round.pressed.connect(func(): _begin_round(round_num + 1))
 	dvb.add_child(btn_next_round)
 
+	# 7. Lobby Multijoueur Natif (ENetMultiplayerPeer — Héberger J1 / Rejoindre J2)
+	lobby_overlay = ColorRect.new()
+	lobby_overlay.color = Color(0.04, 0.03, 0.02, 0.86)
+	lobby_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	lobby_overlay.visible = false
+	canvas.add_child(lobby_overlay)
+
+	var lcenter := CenterContainer.new()
+	lcenter.set_anchors_preset(Control.PRESET_FULL_RECT)
+	lobby_overlay.add_child(lcenter)
+	var lcard := _make_wood_panel()
+	lcard.custom_minimum_size = Vector2(460, 260)
+	lcenter.add_child(lcard)
+	var lvb := VBoxContainer.new()
+	lvb.add_theme_constant_override("separation", 10)
+	lcard.add_child(lvb)
+
+	var ltitle := Label.new()
+	ltitle.text = "MULTIJOUEUR NATIF COOP (ENet — Port 7777)"
+	ltitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ltitle.add_theme_font_size_override("font_size", 17)
+	ltitle.add_theme_color_override("font_color", Color(1.0, 0.86, 0.45))
+	lvb.add_child(ltitle)
+
+	var linfo := Label.new()
+	linfo.text = "Joueur 1 (Hôte) = Commandant | Joueur 2 (Invité) = Intendant"
+	linfo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lvb.add_child(linfo)
+
+	var b_host := Button.new()
+	b_host.text = "Héberger une partie (Joueur 1)"
+	b_host.pressed.connect(func():
+		net.host_game(NetManager.DEFAULT_PORT)
+		_set_role("commander")
+	)
+	lvb.add_child(b_host)
+
+	var join_hb := HBoxContainer.new()
+	lvb.add_child(join_hb)
+	ip_input = LineEdit.new()
+	ip_input.placeholder_text = "IP de l'hôte (ex: 127.0.0.1 ou 192.168.1.x)"
+	ip_input.text = "127.0.0.1"
+	ip_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	join_hb.add_child(ip_input)
+	var b_join := Button.new()
+	b_join.text = "Rejoindre (Joueur 2)"
+	b_join.pressed.connect(func():
+		net.join_game(ip_input.text, NetManager.DEFAULT_PORT)
+		_set_role("steward")
+	)
+	join_hb.add_child(b_join)
+
+	lbl_lobby_status = Label.new()
+	lbl_lobby_status.text = "Statut : Mode Solo"
+	lbl_lobby_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_lobby_status.add_theme_color_override("font_color", Color(0.75, 0.92, 0.78))
+	lvb.add_child(lbl_lobby_status)
+
+	var foot_hb := HBoxContainer.new()
+	foot_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	lvb.add_child(foot_hb)
+	var b_solo := Button.new()
+	b_solo.text = "Revenir en Solo"
+	b_solo.pressed.connect(func():
+		net.disconnect_net()
+		lobby_overlay.visible = false
+	)
+	foot_hb.add_child(b_solo)
+	var b_close := Button.new()
+	b_close.text = "Fermer"
+	b_close.pressed.connect(func(): lobby_overlay.visible = false)
+	foot_hb.add_child(b_close)
+
+func _on_net_status_changed(msg: String, is_online: bool, is_host: bool) -> void:
+	if lbl_lobby_status:
+		lbl_lobby_status.text = msg
+	if lbl_net_badge:
+		lbl_net_badge.text = ("Hôte J1" if is_host else "Invité J2") if is_online else "Solo"
+	_show_banner(msg, 3.0)
+
+func _maybe_broadcast_net_state(delta: float) -> void:
+	if not net.is_online or not net.is_host or multiplayer.get_peers().is_empty():
+		return
+	net_sync_timer += delta
+	if net_sync_timer < 0.15:
+		return
+	net_sync_timer = 0.0
+	var reg_data: Array = []
+	for r in regiments:
+		if r.alive:
+			var st := r.get_stats()
+			reg_data.append([r.reg_id, r.type_id, r.position.x, r.position.z, st["hp"], st["max_hp"]])
+	rpc("rpc_sync_state", round_num, phase, deploy_timer, gold, round_units_created, round_unit_cap, support_cds, domain_buildings, reg_data)
+
+@rpc("authority", "call_remote", "unreliable")
+func rpc_sync_state(rnum: int, ph: String, dt: float, g: float, uc: int, um: int, cds: Dictionary, blds: Array, reg_data: Array) -> void:
+	round_num = rnum
+	phase = ph
+	deploy_timer = dt
+	gold = g
+	round_units_created = uc
+	round_unit_cap = um
+	support_cds = cds
+	domain_buildings = blds
+	var seen_ids := {}
+	for rd in reg_data:
+		var rid: int = rd[0]
+		seen_ids[rid] = true
+		var found: Regiment3D = null
+		for r in regiments:
+			if r.reg_id == rid:
+				found = r
+				break
+		if found == null:
+			found = _spawn_regiment(rd[1], Vector3(rd[2], 0, rd[3]), "defend")
+			found.reg_id = rid
+		found.position = Vector3(rd[2], world.get_height_at(rd[2], rd[3]), rd[3])
+		found.alive = true
+		found.visible = true
+	for r in regiments:
+		if not seen_ids.has(r.reg_id):
+			r.alive = false
+			r.visible = false
+
+@rpc("any_peer", "call_local", "reliable")
+func rpc_buy_domain_building(bid: String) -> void:
+	if net.is_online and not net.is_host:
+		return
+	_buy_domain_building_local(bid)
+
+@rpc("any_peer", "call_local", "reliable")
+func rpc_toggle_all_prod() -> void:
+	if net.is_online and not net.is_host:
+		return
+	_toggle_all_production_local()
+
 func _set_role(r: String) -> void:
 	active_role = r
 	dock_commander.visible = r == "commander"
@@ -1188,6 +1431,12 @@ func _set_role(r: String) -> void:
 	_refresh_hud()
 
 func _buy_domain_building(bid: String) -> void:
+	if net.is_online and not net.is_host:
+		rpc_id(1, "rpc_buy_domain_building", bid)
+		return
+	_buy_domain_building_local(bid)
+
+func _buy_domain_building_local(bid: String) -> void:
 	var def := _get_domain_def(bid)
 	if def.is_empty() or gold < float(def["cost"]):
 		return
@@ -1199,10 +1448,17 @@ func _buy_domain_building(bid: String) -> void:
 		"paused": def["produces"] != "", # Démarre en PAUSE façon Age of Empires !
 	})
 	next_bld_id += 1
+	sfx.play("order")
 	_show_banner("%s construit ! (Cliquez sur Lancer pour recruter)" % def["name"], 2.4)
 	_refresh_hud()
 
 func _toggle_all_production() -> void:
+	if net.is_online and not net.is_host:
+		rpc_id(1, "rpc_toggle_all_prod")
+		return
+	_toggle_all_production_local()
+
+func _toggle_all_production_local() -> void:
 	var any_active := false
 	for b in domain_buildings:
 		var def := _get_domain_def(b["type_id"])
@@ -1213,6 +1469,7 @@ func _toggle_all_production() -> void:
 		var def := _get_domain_def(b["type_id"])
 		if def["produces"] != "":
 			b["paused"] = any_active
+	sfx.play("order")
 	_refresh_hud()
 
 func _refresh_hud() -> void:
@@ -1303,5 +1560,5 @@ func _refresh_hud() -> void:
 		for sid in support_btns.keys():
 			var cd: float = support_cds[sid]
 			support_btns[sid].disabled = cd > 0.0
-			var base_name := "Volée de Flèches" if sid == "volley" else ("Souffle de Dragon" if sid == "dragon" else "Cor de Ralliement")
+			var base_name := "Volée de Flèches" if sid == "volley" else ("Souffle de Dragon" if sid == "dragon" else ("Tempête de Givre" if sid == "frost" else "Cor de Ralliement"))
 			support_btns[sid].text = "%s (%ds)" % [base_name, ceili(cd)] if cd > 0.0 else base_name
