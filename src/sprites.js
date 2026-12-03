@@ -886,6 +886,13 @@ window.Sprites = (function () {
     tower_6: 'assets/buildings/tower_6.png',
     tower_7: 'assets/buildings/tower_7.png',
     tower_ruin: 'assets/buildings/tower_ruin.png',
+    kaykit_knight: 'assets/kaykit/knight.png',
+    kaykit_ranger: 'assets/kaykit/ranger.png',
+    kaykit_mage: 'assets/kaykit/mage.png',
+    kaykit_rogue: 'assets/kaykit/rogue.png',
+    kaykit_barbarian: 'assets/kaykit/barbarian.png',
+    kaykit_druid: 'assets/kaykit/druid.png',
+    kaykit_engineer: 'assets/kaykit/engineer.png',
   };
 
   function loadExternalSheets() {
@@ -905,13 +912,52 @@ window.Sprites = (function () {
     }
   }
 
-  // Dessine une unité animée depuis les sprite sheets PNG.
-  // Chaque unité garde son identité propre : Soldat = Fantassins uniquement (Archers/Piquiers gardent leur propre sprite distinct !)
+  // Dessine une unité (KayKit Adventurers 3D pour les alliés, Tiny RPG animé pour les monstres ennemis).
   function drawAnimatedUnit(ctx, spriteKey, animState, animTime, leftX, topY, dw, dh) {
+    // 1. Unités alliées -> KayKit Adventurers (7 classes distinctes !)
+    const kaykitMap = {
+      infantry: 'kaykit_knight',
+      knight: 'kaykit_knight',
+      royal_guard: 'kaykit_knight',
+      runic_knight: 'kaykit_knight',
+      archer: 'kaykit_ranger',
+      fire_archer: 'kaykit_ranger',
+      mage: 'kaykit_mage',
+      witcher: 'kaykit_rogue',
+      pikeman: 'kaykit_barbarian',
+      steel_phalanx: 'kaykit_barbarian',
+      healer: 'kaykit_druid',
+      trebuchet: 'kaykit_engineer',
+      arcane_trebuchet: 'kaykit_engineer',
+    };
+    const kkKey = kaykitMap[spriteKey];
+    if (kkKey && world[kkKey] && world[kkKey].ready) {
+      const img = world[kkKey].img;
+      const isHeavy = spriteKey === 'knight' || spriteKey === 'runic_knight' || spriteKey === 'trebuchet' || spriteKey === 'arcane_trebuchet';
+      const boost = isHeavy ? 1.38 : 1.18;
+      const w = dw * boost;
+      const h = dh * boost;
+      const cx = leftX + dw * 0.5;
+      const cy = topY + dh * 0.55;
+      // Animation vive (balancement à la marche, élan à l'attaque)
+      const tilt = animState === 'attack'
+        ? Math.sin(animTime * 16) * 0.16
+        : animState === 'walk'
+          ? Math.sin(animTime * 10) * 0.08
+          : 0;
+      const hop = animState === 'walk' ? Math.abs(Math.sin(animTime * 10)) * (dh * 0.12) : 0;
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.translate(cx, cy - hop);
+      if (tilt !== 0) ctx.rotate(tilt);
+      ctx.drawImage(img, -w * 0.5, -h * 0.58, w, h);
+      ctx.restore();
+      return true;
+    }
+
+    // 2. Monstres ennemis -> Sprite sheets animées (Orc, Démon Écarlate, Abomination de Sang)
     let sheetKey = null;
-    if (spriteKey === 'infantry') {
-      sheetKey = animState === 'attack' ? 'soldier_attack' : animState === 'walk' ? 'soldier_walk' : 'soldier_idle';
-    } else if (spriteKey === 'orc_infantry' || spriteKey === 'warlord_boss') {
+    if (spriteKey === 'orc_infantry' || spriteKey === 'warlord_boss') {
       sheetKey = animState === 'attack' ? 'orc_attack' : animState === 'walk' ? 'orc_walk' : 'orc_idle';
     } else if (spriteKey === 'demon') {
       sheetKey = animState === 'attack' ? 'demon_attack' : animState === 'walk' ? 'demon_walk' : 'demon_idle';

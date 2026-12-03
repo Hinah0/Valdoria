@@ -4,6 +4,7 @@ Retrouvez ici toutes les évolutions du jeu, classées de la plus récente à la
 
 | Version | Date | Résumé |
 | :--- | :--- | :--- |
+| **[v0.18.0](v0.18.0-kaykit-adventurers-et-alignement-3d-ponts-buttes.md)** | 03/12/2026 | Intégration des 7 personnages 3D **KayKit Adventurers** sur toutes les unités alliées (Front, Domaine & Portraits) et correction de l'alignement 3D exact des ponts en pierre et des flancs de buttes à 360° |
 | **[v0.17.0](v0.17.0-textures-fixes-buttes-ponts-pierre-et-tours-gothiques.md)** | 03/12/2026 | Correction du glissement des textures d'herbe à la caméra, buttes rocheuses et ponts en pierre voûtés (*Grass Land*), obstacles rocheux naturels et **Tours de Guet Gothiques** rotatives 8 angles (+ ruines) au combat |
 | **[v0.16.1](v0.16.1-correctif-ecran-noir.md)** | 03/12/2026 | Correctif immédiat de l'écran noir sur la carte suite à l'ajout des buissons *Grass Land* |
 | **[v0.16.0](v0.16.0-nouveaux-monstres-decors-grass-land-et-identite-unites.md)** | 03/12/2026 | Ajout de 2 nouveaux monstres ennemis animés (**Démon Écarlate** & **Abomination de Sang**), intégration des arbres, rochers, buissons fleuris et textures de sol *Grass Land*, et séparation claire des skins Fantassins / Archers |

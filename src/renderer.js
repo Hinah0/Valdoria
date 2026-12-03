@@ -99,8 +99,25 @@ window.Renderer = (function () {
       const prevIdx = (frontIdx + 3) % 4;
       const nextIdx = (frontIdx + 1) % 4;
 
-      const drawFace = (a, b, col) => {
-        ctx.fillStyle = col;
+      const cliffImg = (sideColA === 'cliff' || sideColB === 'cliff') && window.Sprites && window.Sprites.world && window.Sprites.world.cliff_tex && window.Sprites.world.cliff_tex.ready
+        ? window.Sprites.world.cliff_tex.img
+        : null;
+
+      const drawFace = (a, b, col, shade) => {
+        if (col === 'cliff' && cliffImg) {
+          const cw = cliffImg.width;
+          const ch = cliffImg.height;
+          ctx.save();
+          ctx.transform((b.x - a.x) / cw, (b.y - a.y) / cw, 0, hS / ch, a.x, a.y - hS);
+          ctx.drawImage(cliffImg, 0, 0, cw, ch);
+          if (shade) {
+            ctx.fillStyle = 'rgba(20, 12, 6, 0.22)';
+            ctx.fillRect(0, 0, cw, ch);
+          }
+          ctx.restore();
+          return;
+        }
+        ctx.fillStyle = col === 'cliff' ? (shade ? '#7a563a' : '#9e7452') : col;
         ctx.beginPath();
         ctx.moveTo(a.x, a.y - hS);
         ctx.lineTo(b.x, b.y - hS);
@@ -109,8 +126,8 @@ window.Renderer = (function () {
         ctx.closePath();
         ctx.fill();
       };
-      drawFace(corners[prevIdx], corners[frontIdx], sideColA);
-      drawFace(corners[frontIdx], corners[nextIdx], sideColB);
+      drawFace(corners[prevIdx], corners[frontIdx], sideColA, false);
+      drawFace(corners[frontIdx], corners[nextIdx], sideColB, true);
     }
 
     ctx.fillStyle = topCol;
@@ -479,9 +496,9 @@ window.Renderer = (function () {
             topCol = isSnow ? ((x + y) % 2 === 0 ? '#787e85' : '#686e75') : ((x + y) % 2 === 0 ? '#5c554f' : '#524b46');
           }
           const hPx = elev * ELEV_PX;
-          const sideA = elev > 0 ? (isSnow ? '#94a3b8' : (patterns.cliff || '#9e7452')) : (isSnow ? '#b8c8d8' : '#4a7a34');
-          const sideB = elev > 0 ? (isSnow ? '#64748b' : (patterns.cliff || '#7a563a')) : (isSnow ? '#9cb0c4' : '#355924');
-          drawPrism3D(ctx, wx, wy, T, T, 0, hPx, topCol, sideA, sideB, elev > 0 ? 'rgba(65,42,24,0.35)' : 'rgba(0,0,0,0.06)');
+          const sideA = elev > 0 ? (isSnow ? '#94a3b8' : 'cliff') : (isSnow ? '#b8c8d8' : '#4a7a34');
+          const sideB = elev > 0 ? (isSnow ? '#64748b' : 'cliff') : (isSnow ? '#9cb0c4' : '#355924');
+          drawPrism3D(ctx, wx, wy, T, T, 0, hPx, topCol, sideA, sideB, elev > 0 ? 'rgba(65,42,24,0.28)' : 'rgba(0,0,0,0.05)');
 
           // Collecte des hautes herbes, fleurs & buissons Grass Land (dessinés en lot pour des FPS fluides !)
           if (!isSnow && g === 'grass' && f === 2) {
@@ -552,23 +569,25 @@ window.Renderer = (function () {
       }
     }
 
-    // 2b. Ponts en pierre voûtés (Grass Land) sur les 3 traversées de rivière
+    // 2b. Ponts en pierre voûtés (Grass Land) — projection affine 3D exacte sur les 4 coins (zéro décalage à 360° !)
     if (W && W.bridge_stone && W.bridge_stone.ready && M.bridges) {
+      const bImg = W.bridge_stone.img;
+      const bw = bImg.width;
+      const bh = bImg.height;
       for (const br of M.bridges) {
         const midTx = Math.round((br.x1 + br.x2) * 0.5);
         const midTy = Math.round((br.y1 + br.y2) * 0.5);
         if (M.fog[midTy] && M.fog[midTy][midTx] === 0) continue;
-        const pLeft = project((br.x1 - 0.35) * T, (br.y1 + br.y2 + 1) * 0.5 * T, 0);
-        const pRight = project((br.x2 + 1.35) * T, (br.y1 + br.y2 + 1) * 0.5 * T, 0);
-        const cx = (pLeft.x + pRight.x) * 0.5;
-        const cy = (pLeft.y + pRight.y) * 0.5;
-        const spanLen = Math.hypot(pRight.x - pLeft.x, pRight.y - pLeft.y);
-        const angle = Math.atan2(pRight.y - pLeft.y, pRight.x - pLeft.x);
-        const deckH = (br.y2 - br.y1 + 1.45) * T * camera.zoom * Math.max(0.55, camera.pitch);
+        const pTL = project((br.x1 - 0.3) * T, (br.y1 - 0.15) * T, 0.25);
+        const pTR = project((br.x2 + 1.3) * T, (br.y1 - 0.15) * T, 0.25);
+        const pBL = project((br.x1 - 0.3) * T, (br.y2 + 1.15) * T, 0.25);
         ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(angle);
-        ctx.drawImage(W.bridge_stone.img, -spanLen * 0.5, -deckH * 0.55, spanLen, deckH);
+        ctx.transform(
+          (pTR.x - pTL.x) / bw, (pTR.y - pTL.y) / bw,
+          (pBL.x - pTL.x) / bh, (pBL.y - pTL.y) / bh,
+          pTL.x, pTL.y
+        );
+        ctx.drawImage(bImg, 0, 0, bw, bh);
         ctx.restore();
       }
     }
@@ -1235,7 +1254,12 @@ window.Renderer = (function () {
         if (!sp) continue;
         const p = project(u.x, u.y, 0);
         const bob = Math.sin(u.walkPhase) * 1.4;
-        ctx.drawImage(sp, Math.round(p.x - sp.width / 2), Math.round(p.y - sp.height + bob));
+        const drewSheet = window.Sprites.drawAnimatedUnit
+          ? window.Sprites.drawAnimatedUnit(ctx, def.sprite, 'walk', state.time + (u.walkPhase || 0) * 0.1, Math.round(p.x - 10), Math.round(p.y - 18 + bob), 20, 20)
+          : false;
+        if (!drewSheet) {
+          ctx.drawImage(sp, Math.round(p.x - sp.width / 2), Math.round(p.y - sp.height + bob));
+        }
       }
     }
 
