@@ -414,6 +414,7 @@ window.GameEngine = (function () {
         maxHp: unitMaxHp,
         alive: true,
         cooldown: Math.random() * 0.4,
+        windup: 0,
         facing: def.team === 'ally' ? 1 : -1,
         walkPhase: Math.random() * 6,
         hitFlash: 0,
@@ -510,6 +511,7 @@ window.GameEngine = (function () {
     createRegiment('archer', 29 * T, 9 * T, 'defend');
     createRegiment('knight', 22 * T, 27 * T, 'attack');
     createRegiment('mage', 20 * T, 25 * T, 'defend');
+    createRegiment('healer', 22 * T, 22 * T, 'defend'); // Prêtre Guérisseur statique prêt à positionner !
 
     window.GameMap.resetFog();
     spawnRoundEnemies(1);
@@ -1014,9 +1016,12 @@ window.GameEngine = (function () {
     return mult;
   }
 
-  function findNearestEnemySoldier(x, y, myTeam, maxDist) {
+  function findNearestEnemySoldier(x, y, myTeam, maxDist, attackerReg = null) {
     let best = null;
     let bestD2 = maxDist * maxDist;
+    const isArtillery = attackerReg && (attackerReg.def.tags || []).includes('siege');
+    const bonusElev = attackerReg && attackerReg.garrisonId ? 1 : 0;
+
     for (const reg of state.regiments) {
       if (!reg.alive || reg.team === myTeam) continue;
       // Les unités furtives en forêt ne sont détectées qu'à très courte portée (42px) !
@@ -1027,10 +1032,16 @@ window.GameEngine = (function () {
         const dx = s.x - x;
         const dy = s.y - y;
         const d2 = dx * dx + dy * dy;
-        if (d2 < bestD2 && d2 <= limit2) {
-          bestD2 = d2;
-          best = { soldier: s, regiment: reg, dist: Math.sqrt(d2) };
-        }
+        if (d2 >= bestD2 || d2 > limit2) continue;
+
+        // VISION OBLIGATOIRE POUR ATTAQUER :
+        // 1) Côté allié : la cible doit être dans le champ de vision (hors brouillard)
+        if (myTeam === 'ally' && !window.GameMap.isVisibleWorld(s.x, s.y)) continue;
+        // 2) Ligne de vue directe obligatoire (sauf pour l'artillerie/trébuchets qui tirent en cloche sur cible repérée)
+        if (!isArtillery && d2 > 22 * 22 && !window.GameMap.hasLineOfSight(x, y, s.x, s.y, bonusElev)) continue;
+
+        bestD2 = d2;
+        best = { soldier: s, regiment: reg, dist: Math.sqrt(d2) };
       }
     }
     return best;
@@ -1544,16 +1555,23 @@ window.GameEngine = (function () {
       // Furtivité en forêt
       reg.isStealthed = !!(reg.def.canStealth && !reg.garrisonId && window.GameMap.isNearForest(reg.x, reg.y));
 
-      // Aura de soin + moral du Chariot de Ravitaillement
-      if (reg.def.isLogistics && reg.def.healAuraRadius) {
-        const hr2 = reg.def.healAuraRadius * reg.def.healAuraRadius;
-        for (const ally of state.regiments) {
-          if (!ally.alive || ally.team !== reg.team || ally.id === reg.id) continue;
-          if ((ally.x - reg.x) ** 2 + (ally.y - reg.y) ** 2 <= hr2) {
-            ally.morale = Math.min(100, (ally.morale ?? 100) + reg.def.moralePerSec * dt);
-            for (const s of ally.soldiers) {
-              if (s.alive && s.hp < s.maxHp) {
-                s.hp = Math.min(s.maxHp, s.hp + reg.def.healPerSec * dt);
+      // Aura de soin + moral : Chariot de Ravitaillement (toujours actif) OU Prêtre Guérisseur (UNIQUEMENT quand statique !)
+      if ((reg.def.isLogistics || reg.def.isStaticHealer) && reg.def.healAuraRadius) {
+        const isStationary = reg.path.length === 0;
+        reg.healerActive = reg.def.isStaticHealer ? isStationary : true;
+        if (reg.healerActive) {
+          const pHealMods = reg.team === 'ally' ? getUnitPassiveMods(reg.typeId) : { regenPerSec: 0, splashMult: 1 };
+          const effRad = reg.def.healAuraRadius * (pHealMods.splashMult || 1);
+          const effHeal = reg.def.healPerSec + (pHealMods.regenPerSec || 0);
+          const hr2 = effRad * effRad;
+          for (const ally of state.regiments) {
+            if (!ally.alive || ally.team !== reg.team || ally.id === reg.id) continue;
+            if ((ally.x - reg.x) ** 2 + (ally.y - reg.y) ** 2 <= hr2) {
+              ally.morale = Math.min(100, (ally.morale ?? 100) + reg.def.moralePerSec * dt);
+              for (const s of ally.soldiers) {
+                if (s.alive && s.hp < s.maxHp) {
+                  s.hp = Math.min(s.maxHp, s.hp + effHeal * dt);
+                }
               }
             }
           }
@@ -1701,14 +1719,14 @@ window.GameEngine = (function () {
         let goalY = reg.y + offsets[i].dy;
 
         let targetInfo = null;
-        if (reg.stance !== 'retreat') {
+        if (reg.stance !== 'retreat' && !reg.def.isLogistics && !reg.def.isStaticHealer) {
           const searchRange =
             reg.stance === 'defend'
-              ? reg.def.range + 10
+              ? getRegimentEffectiveRange(reg) + 10
               : regMoving
-                ? reg.def.range + 8
-                : reg.def.aggroRange;
-          targetInfo = findNearestEnemySoldier(s.x, s.y, reg.team, searchRange);
+                ? getRegimentEffectiveRange(reg) + 8
+                : Math.max(reg.def.aggroRange, getRegimentEffectiveRange(reg));
+          targetInfo = findNearestEnemySoldier(s.x, s.y, reg.team, searchRange, reg);
         }
 
         if (targetInfo && reg.stance === 'attack' && !regMoving && targetInfo.dist > reg.def.range) {
@@ -1769,8 +1787,35 @@ window.GameEngine = (function () {
 
         // En garnison, seules les unités à distance peuvent tirer depuis les fenêtres !
         const canFireHere = !reg.garrisonId || !!reg.def.projectile;
+        const canAttackNow =
+          targetInfo &&
+          canFireHere &&
+          reg.stance !== 'retreat' &&
+          !reg.def.isLogistics &&
+          !reg.def.isStaticHealer &&
+          targetInfo.dist <= effectiveRange + 3 &&
+          s.cooldown <= 0;
 
-        if (targetInfo && canFireHere && reg.stance !== 'retreat' && !reg.def.isLogistics && targetInfo.dist <= effectiveRange + 3 && s.cooldown <= 0) {
+        // Temps de visée / lancement (~0.9s - 1.2s) pour les unités à distance (permet le kiting & casser la vision !)
+        const windupDur = reg.def.windup || 0;
+        let readyToFire = false;
+        if (canAttackNow && !(regMoving && windupDur > 0)) {
+          if (windupDur > 0) {
+            s.facing = targetInfo.soldier.x >= s.x ? 1 : -1;
+            s.windup = (s.windup || 0) + dt;
+            if (s.windup >= windupDur) {
+              s.windup = 0;
+              readyToFire = true;
+            }
+          } else {
+            readyToFire = true;
+          }
+        } else {
+          // Mouvement, perte de portée ou perte de vision -> annule la visée en cours !
+          s.windup = 0;
+        }
+
+        if (readyToFire) {
           s.cooldown = reg.def.attackCooldown * pMods.cooldownMult * relicCdMult * (0.9 + Math.random() * 0.2);
           s.facing = targetInfo.soldier.x >= s.x ? 1 : -1;
           const dmg = reg.def.damage * stance.damageMult * buffDmg * forgeDmg * elevDmgMult * pMods.damageMult * counterMult * relicDmgMult;

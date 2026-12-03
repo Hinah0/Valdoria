@@ -452,6 +452,33 @@ window.GameMap = (function () {
     return fog[ty][tx] === 2;
   }
 
+  // Vérifie la ligne de vue directe entre deux points du monde (les collines & forêts coupent la vision !)
+  function hasLineOfSight(x1, y1, x2, y2, viewerBonusElev = 0) {
+    const tx1 = Math.max(0, Math.min(WIDTH - 1, Math.floor(x1 / TILE)));
+    const ty1 = Math.max(0, Math.min(HEIGHT - 1, Math.floor(y1 / TILE)));
+    const tx2 = Math.max(0, Math.min(WIDTH - 1, Math.floor(x2 / TILE)));
+    const ty2 = Math.max(0, Math.min(HEIGHT - 1, Math.floor(y2 / TILE)));
+    const dx = tx2 - tx1;
+    const dy = ty2 - ty1;
+    const steps = Math.max(Math.abs(dx), Math.abs(dy));
+    if (steps <= 1) return true;
+
+    const e1 = elevation[ty1][tx1] + viewerBonusElev;
+    const e2 = elevation[ty2][tx2];
+    const maxEndElev = Math.max(e1, e2);
+
+    for (let i = 1; i < steps; i++) {
+      const sx = Math.round(tx1 + (dx * i) / steps);
+      const sy = Math.round(ty1 + (dy * i) / steps);
+      const midE = elevation[sy][sx];
+      // Une colline plus haute que les deux extrémités bloque toujours la ligne de vue
+      if (midE > maxEndElev) return false;
+      // Une forêt ou un bâtiment au niveau de l'observateur bloque la ligne de vue
+      if (blocksVision[sy][sx] && midE >= e1) return false;
+    }
+    return true;
+  }
+
   function getFogTile(tx, ty) {
     if (tx < 0 || ty < 0 || tx >= WIDTH || ty >= HEIGHT) return 0;
     return fog[ty][tx];
@@ -581,6 +608,7 @@ window.GameMap = (function () {
     resetFog,
     updateFogOfWar,
     isVisibleWorld,
+    hasLineOfSight,
     getFogTile,
     findPath,
     seededRandom,

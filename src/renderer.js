@@ -194,6 +194,7 @@ window.Renderer = (function () {
         bl_archery: ['#2f7d4c', '#1e5734'],
         bl_stables: ['#8b522c', '#63371b'],
         bl_siege: ['#7c2d12', '#521c0a'],
+        bl_chapel: ['#cbd5e1', '#94a3b8'],
       };
       const [roofL, roofR] = roofMap[type] || ['#8b522c', '#6b3d1e'];
       const pts = drawPrism3D(ctx, wx + 2, wy + 2, w - 4, h - 4, baseElev, wallH, '#e8dcc4', '#f0e7d5', '#cfc0a5', '#1e1b24');
@@ -378,7 +379,7 @@ window.Renderer = (function () {
       ctx.fillStyle = 'rgba(18, 15, 12, 0.88)';
       ctx.fillRect(p.x - 42, p.y - 20 * z - 15, 84, 13);
       ctx.fillStyle = '#fde68a';
-      ctx.font = 'bold 9px Georgia, serif';
+      ctx.font = 'bold 9px Cinzel, Georgia, serif';
       ctx.textAlign = 'center';
       ctx.fillText(`${cp.icon} ${cp.name}`, p.x, p.y - 20 * z - 5);
     }
@@ -412,9 +413,11 @@ window.Renderer = (function () {
         );
       }
 
-      // Cercle d'aura de soin si Chariot de Ravitaillement
-      if (reg.def.isLogistics && reg.def.healAuraRadius) {
-        drawGroundCircle(ctx, reg.x, reg.y, reg.def.healAuraRadius, elev, 'rgba(74, 222, 128, 0.14)', '#4ade80', 1.8, [5, 4]);
+      // Cercle d'aura de soin (toujours visible si sélectionné, ou quand le Prêtre est posé statique !)
+      if ((reg.def.isLogistics || reg.def.isStaticHealer) && reg.def.healAuraRadius) {
+        const pMods = window.GameEngine.getUnitPassiveMods(reg.typeId);
+        const rad = reg.def.healAuraRadius * (pMods.splashMult || 1);
+        drawGroundCircle(ctx, reg.x, reg.y, rad, elev, 'rgba(74, 222, 128, 0.14)', '#4ade80', 1.8, [5, 4]);
       }
 
       // Halo doré de sélection
@@ -437,6 +440,15 @@ window.Renderer = (function () {
         ctx.stroke();
         ctx.setLineDash([]);
       }
+    }
+
+    // 6b. Aura verte douce permanente autour des Prêtres Guérisseurs posés statiques (même non sélectionnés)
+    for (const reg of state.regiments) {
+      if (!reg.alive || !reg.def.isStaticHealer || !reg.healerActive || reg.selected) continue;
+      const elev = M.getElevationWorld(reg.x, reg.y);
+      const pMods = window.GameEngine.getUnitPassiveMods(reg.typeId);
+      const rad = reg.def.healAuraRadius * (pMods.splashMult || 1);
+      drawGroundCircle(ctx, reg.x, reg.y, rad, elev, 'rgba(74, 222, 128, 0.09)', 'rgba(74, 222, 128, 0.55)', 1.3, [4, 4]);
     }
 
     // 7. Profondeur 3D unifiée (Arbres + Murs + Bâtiments 3D + Portail + Soldats triés par ry exact !)
@@ -518,6 +530,15 @@ window.Renderer = (function () {
           ctx.fillRect(-Math.round(dw / 2), -Math.round(dh / 2), dw, dh);
         }
         ctx.restore();
+
+        // Jauge de visée / lancement (~1s) au-dessus des tireurs en train d'armer leur tir
+        if (s.windup > 0 && reg.def.windup > 0) {
+          const wRatio = Math.min(1, s.windup / reg.def.windup);
+          ctx.fillStyle = 'rgba(15, 17, 24, 0.8)';
+          ctx.fillRect(p.x - 8, p.y - dh - 4, 16, 3);
+          ctx.fillStyle = '#facc15';
+          ctx.fillRect(p.x - 8, p.y - dh - 4, Math.max(1, Math.round(16 * wRatio)), 3);
+        }
       }
     }
 
@@ -586,7 +607,7 @@ window.Renderer = (function () {
       ctx.fillStyle = 'rgba(18, 15, 12, 0.9)';
       ctx.fillRect(ip.x - 42, ip.y - 26, 84, 13);
       ctx.fillStyle = ping.color;
-      ctx.font = 'bold 9px Georgia, serif';
+      ctx.font = 'bold 9px Cinzel, Georgia, serif';
       ctx.textAlign = 'center';
       ctx.fillText(ping.label, ip.x, ip.y - 16);
     }
@@ -615,7 +636,7 @@ window.Renderer = (function () {
 
       if (reg.garrisonId || reg.routed || (reg.isStealthed && reg.team === 'ally')) {
         ctx.fillStyle = reg.garrisonId ? '#fde68a' : reg.routed ? '#fb923c' : '#86efac';
-        ctx.font = 'bold 9px Georgia, serif';
+        ctx.font = 'bold 9px Cinzel, Georgia, serif';
         ctx.textAlign = 'center';
         ctx.fillText(reg.garrisonId ? '🏠 GARNISON' : reg.routed ? '⚠️ DÉROUTE' : '🌿 FURTIF', rp.x, by - 4);
       }
@@ -811,7 +832,7 @@ window.Renderer = (function () {
         ctx.fillStyle = 'rgba(18, 14, 10, 0.9)';
         ctx.fillRect(pw.x - 56, pw.y - 48, 112, 14);
         ctx.fillStyle = '#67e8f9';
-        ctx.font = 'bold 9px Georgia, serif';
+        ctx.font = 'bold 9px Cinzel, Georgia, serif';
         ctx.textAlign = 'center';
         ctx.fillText('🌀 PORTAIL VERS LE FRONT', pw.x, pw.y - 38);
       } else if (item.kind === 'building') {
@@ -836,7 +857,7 @@ window.Renderer = (function () {
           ctx.fillStyle = 'rgba(18, 14, 10, 0.88)';
           ctx.fillRect(c.x - 22, c.y - 44, 44, 12);
           ctx.fillStyle = '#fde047';
-          ctx.font = 'bold 9px Georgia, serif';
+          ctx.font = 'bold 9px Cinzel, Georgia, serif';
           ctx.textAlign = 'center';
           ctx.fillText(`+${rate}/s${onVein ? '★' : ''}`, c.x, c.y - 35);
         }
@@ -874,7 +895,7 @@ window.Renderer = (function () {
     ctx.lineWidth = 1.5;
     ctx.strokeRect(12, 12, 315, 28);
     ctx.fillStyle = '#fde68a';
-    ctx.font = 'bold 12px Georgia, serif';
+    ctx.font = 'bold 12px Cinzel, Georgia, serif';
     ctx.textAlign = 'left';
     ctx.fillText('🏰 DOMAINE 3D (Backlane) — Placez vos bâtiments', 20, 30);
   }

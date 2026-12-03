@@ -363,6 +363,14 @@ window.Sprites = (function () {
       px(ctx, 22, 20, 3, 3, '#94a3b8');
     });
 
+    // Chapelle de Guérison (Backlane — génère le Prêtre Guérisseur)
+    cache.buildings.bl_chapel = makeBacklaneBuilding('#e2e8f0', '#f8fafc', '#22c55e', (ctx) => {
+      px(ctx, 14, 15, 4, 8, P.outline);
+      px(ctx, 15, 16, 2, 6, '#4ade80');
+      px(ctx, 12, 17, 8, 4, P.outline);
+      px(ctx, 13, 18, 6, 2, '#4ade80');
+    });
+
     // Filon d'Or (tuile 16x16 pour la Backlane)
     {
       const { c, ctx } = createCanvas(16, 16);
@@ -697,6 +705,25 @@ window.Sprites = (function () {
     ];
     cache.units.supply_cart = fromGrid(cartGrid, {
       o: P.outline, C: '#fef3c7', g: '#22c55e', W: P.woodBase, S: '#475569',
+    });
+
+    // Prêtre Guérisseur (Unité statique de régénération douce en zone)
+    const healerGrid = [
+      '.....oooo.....',
+      '....oWWWWo....',
+      '....oWffWo....',
+      '.....oooo.....',
+      '...ooWWWWoo.oG',
+      '..oWWgWWgWWoGG',
+      '..oWWWWWWWWoWo',
+      '..oWWgWWgWWoWo',
+      '...oWWWWWWo.Wo',
+      '...oW....Wo.Wo',
+      '...oo....oo.o.',
+      '..............',
+    ];
+    cache.units.healer = fromGrid(healerGrid, {
+      o: P.outline, W: '#f8fafc', f: '#f5cfa0', g: P.allyGold, G: '#4ade80',
     });
 
     // BOSS MANCHE 3 : Seigneur de Guerre Orque (24x24 massif, couronne & hache)

@@ -128,6 +128,19 @@ window.Backlane = (function () {
       interval: 27,
       desc: 'Génère un Sorceleur (tueur de Trolls & Boss)',
     },
+    chapel: {
+      id: 'chapel',
+      name: 'Chapelle',
+      icon: '⛪',
+      sprite: 'bl_chapel',
+      cost: 105,
+      w: 2,
+      h: 2,
+      goldPerSec: 0,
+      produces: 'healer',
+      interval: 25,
+      desc: 'Génère un Prêtre Guérisseur (soin statique lent en zone)',
+    },
   };
 
   const grid = [];

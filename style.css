@@ -27,7 +27,12 @@ html, body {
   overflow: hidden;
   background: var(--bg-dark);
   color: var(--text-main);
-  font-family: "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  font-family: "EB Garamond", "Palatino Linotype", Georgia, serif;
+  font-size: 15px;
+}
+
+button, input, .brand-title, .panel-title, .draft-name, .end-card h2, .switch-tag, .deploy-bar, .banner {
+  font-family: "Cinzel", "EB Garamond", Georgia, serif;
 }
 
 #game-shell {
