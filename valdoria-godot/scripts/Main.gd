@@ -16,6 +16,8 @@ var spell_preview_ring: MeshInstance3D
 var regiments: Array[Regiment3D] = []
 var projectiles: Array[Dictionary] = []
 var fire_zones: Array[Dictionary] = []
+var telegraphs: Array[Dictionary] = [] # {node, pos, radius, dmg, timer}
+var pings: Array[Dictionary] = [] # {pos, label, timer}
 var domain_buildings: Array[Dictionary] = [] # {id, type_id, progress, paused}
 
 var next_reg_id := 1
@@ -75,11 +77,14 @@ var dock_commander: PanelContainer
 var lbl_sel_name: Label
 var lbl_sel_stats: Label
 var passives_box: HBoxContainer
+var btn_exit_garrison: Button
 var stance_btns: Dictionary = {}
 
 var dock_steward: PanelContainer
 var steward_bld_list: VBoxContainer
 var steward_build_btns: HBoxContainer
+var fusion_box: HBoxContainer
+var btn_supply_cart: Button
 var btn_toggle_all_prod: Button
 var support_btns: Dictionary = {}
 
@@ -281,6 +286,7 @@ func _process(delta: float) -> void:
 	_update_regiments_combat(delta)
 	_update_projectiles(delta)
 	_update_fire_zones(delta)
+	_update_telegraphs_and_pings(delta)
 	_check_round_end()
 	_maybe_broadcast_net_state(delta)
 	_refresh_hud()
@@ -358,10 +364,35 @@ func _update_regiments_combat(delta: float) -> void:
 
 		if r.rally_buff_timer > 0.0:
 			r.rally_buff_timer = maxf(0.0, r.rally_buff_timer - delta)
+			r.morale = minf(100.0, r.morale + 18.0 * delta)
+		else:
+			r.morale = minf(100.0, r.morale + 2.4 * delta)
 		if r.frost_timer > 0.0:
 			r.frost_timer = maxf(0.0, r.frost_timer - delta)
 		if r.stealth_reveal_timer > 0.0:
 			r.stealth_reveal_timer = maxf(0.0, r.stealth_reveal_timer - delta)
+
+		# Déroute si moral < 18 %, regroupement à 45 %
+		if r.morale < 18.0 and not r.routed and not r.def.get("is_boss", false) and r.garrison_tower_id == "":
+			r.routed = true
+			r.stance = "retreat"
+			var flee_x := 16.0 if r.team == "ally" else 104.0
+			r.issue_move(Vector3(flee_x, 0, r.position.z), world, false)
+			if r.team == "ally":
+				_show_banner("%s en DÉROUTE ! Envoyez le Cor ou un Chariot !" % r.def["name"], 2.4)
+		elif r.routed and r.morale >= 45.0:
+			r.routed = false
+			r.stance = "defend"
+
+		# Boss : Frappe sismique télégraphiée au sol (cercle rouge 3D esquivable !)
+		if r.def.get("is_boss", false):
+			r.boss_slam_cd -= delta
+			if r.boss_slam_cd <= 0.0:
+				var near_ally := _find_nearest_enemy(r, 16.0)
+				if near_ally:
+					r.boss_slam_cd = 7.5
+					_spawn_boss_telegraph(near_ally.position, 7.5, 130.0, 2.4)
+					_show_banner("Le Seigneur de Guerre prépare une Frappe Sismique — ESQUIVEZ !", 2.4)
 
 		# Bonus Cohésion / Rempart entre régiments du même type proches (<= 11m)
 		r.cohesion_bonus = false
@@ -387,16 +418,51 @@ func _update_regiments_combat(delta: float) -> void:
 							break
 			r.visible = visible_to_ally
 
-		# Sanctuaire de Soin statique : soigne et ranime en zone !
-		if r.def.get("is_healer", false):
-			var hrad := float(r.def.get("heal_radius", 11.5)) * (1.3 if unlocked_passives.has("hea_sanctuary") else 1.0)
-			var hrate := float(r.def.get("heal_per_sec", 18.0)) * (1.5 if unlocked_passives.has("hea_sanctuary") else 1.0)
+		# Sanctuaire de Soin statique & Chariot de Ravitaillement mobile : soignent, raniment & remontent le moral !
+		if r.def.get("is_healer", false) or r.def.get("is_logistics", false):
+			var hrad := float(r.def.get("heal_radius", 11.5)) * (1.3 if (r.type_id == "healer" and unlocked_passives.has("hea_sanctuary")) else 1.0)
+			var hrate := float(r.def.get("heal_per_sec", 18.0)) * (1.5 if (r.type_id == "healer" and unlocked_passives.has("hea_sanctuary")) else 1.0)
 			for a in regiments:
 				if a.alive and a.team == r.team and a != r and a.position.distance_to(r.position) <= hrad:
+					a.morale = minf(100.0, a.morale + 14.0 * delta)
 					if a.heal_and_revive(hrate * delta) and randf() < delta * 2.2:
 						Effects3D.spawn_heal_sparkle(fx_root, a.position)
+			if r.def.get("is_logistics", false):
+				var mv := _step_regiment_move(r, delta)
+				r.play_anim_state("walk" if mv else "idle")
 			r.update_visual_upgrades(_has_any_passive(r.type_id), night, 0.0)
 			continue
+
+		# Attaque d'une tour ennemie ciblée
+		if r.target_tower_id != "":
+			var tw := _get_tower_by_id(r.target_tower_id)
+			if tw.is_empty() or tw["destroyed"]:
+				r.target_tower_id = ""
+			else:
+				var td := r.position.distance_to(tw["pos"])
+				var er := _get_eff_range(r)
+				if td <= er + 3.2:
+					r.waypoints.clear()
+					for s in r.soldiers:
+						if not s["alive"]:
+							continue
+						s["cd"] = maxf(0.0, s["cd"] - delta)
+						if s["cd"] <= 0.0:
+							s["cd"] = float(r.def.get("cooldown", 1.2))
+							r.trigger_attack_lunge(s)
+							var destroyed := world.damage_tower(tw, _get_eff_damage(r), r.def.get("is_siege", false) or r.def.get("proj", "") == "fireball")
+							Effects3D.spawn_hit_spark(fx_root, tw["pos"] + Vector3(0, 3.0, 0), Color(1.0, 0.55, 0.2))
+							if destroyed:
+								Effects3D.spawn_fire_explosion(fx_root, tw["pos"], 7.5)
+								sfx.play("fire")
+								gold += 70.0
+								_show_banner("Tour ennemie détruite ! (+70 Or)", 2.8)
+								for g in regiments:
+									if g.alive and g.garrison_tower_id == tw["id"]:
+										g.exit_garrison(world)
+								r.target_tower_id = ""
+								break
+					continue
 
 		var eff_range := _get_eff_range(r)
 		r.update_visual_upgrades(_has_any_passive(r.type_id), night, eff_range)
@@ -545,6 +611,7 @@ func _fire_soldier_attack(attacker: Regiment3D, s: Dictionary, target: Regiment3
 			"dur": clampf(start_p.distance_to(end_p) / (24.0 if is_fire else 32.0), 0.2, 1.1),
 			"dmg": dmg, "anti": anti, "team": attacker.team, "target": target,
 			"splash": float(attacker.def.get("splash", 0.0)) * (1.35 if unlocked_passives.has("mag_arcanecore") else 1.0),
+			"leaves_fire": attacker.def.get("leaves_fire", false),
 			"burns_forest": attacker.team == "ally" and attacker.type_id == "mage" and unlocked_passives.has("mag_wildfire"),
 		})
 	else:
@@ -574,6 +641,8 @@ func _update_projectiles(delta: float) -> void:
 				p["target"].apply_damage(p["dmg"], armor_b, p["anti"])
 				if not p["target"].alive and p["target"].team == "enemy":
 					gold += float(p["target"].def.get("bounty", 35))
+			if p.get("leaves_fire", false):
+				_spawn_fire_zone(p["end"], 3.4, p["team"], 10.0, 3.8)
 			# Passif Mage : Incendie Forestier !
 			if p["burns_forest"] and world.is_in_forest(p["end"]):
 				var burned := world.burn_forest_at(p["end"], 6.8)
@@ -759,6 +828,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			rts_cam.zoom_by(-1.0)
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
+				var mm_hit = overlay_2d.minimap_to_world(mb.position)
+				if mm_hit != null:
+					rts_cam.target_pos = mm_hit
+					return
+				if mb.alt_pressed:
+					var ppos := rts_cam.screen_to_ground(mb.position, world)
+					_spawn_coop_ping(ppos, "Signal Commandant !" if active_role == "commander" else "Renfort / Soutien !")
+					return
 				if pending_support != "":
 					_trigger_support_at(rts_cam.screen_to_ground(mb.position, world))
 					return
@@ -842,6 +919,24 @@ func _issue_right_click_order(screen_pos: Vector2, append_queue: bool) -> void:
 	if sel.is_empty():
 		return
 	var dest := rts_cam.screen_to_ground(screen_pos, world)
+	if not append_queue:
+		var tw := world.find_tower_at(dest, 4.8)
+		if not tw.is_empty():
+			if tw["team"] == "ally":
+				# Entrer en garnison dans la tour alliée (protégée + tirs à distance du sommet !)
+				sel[0].enter_garrison(tw)
+				sfx.play("order")
+				_show_banner("%s en GARNISON dans la tour (+45%% Armure, +25%% Portée) !" % sel[0].def["name"], 2.4)
+				_refresh_hud()
+				return
+			elif tw["team"] == "enemy":
+				for r in sel:
+					r.issue_move(tw["pos"], world, false)
+					r.target_tower_id = tw["id"]
+				sfx.play("order")
+				_show_banner("Assaut sur la tour ennemie !", 2.0)
+				return
+	sfx.play("order")
 	for i in range(sel.size()):
 		var ang := (float(i) / maxf(1.0, float(sel.size()))) * TAU
 		var spread := 0.0 if sel.size() == 1 else 3.2
@@ -932,6 +1027,8 @@ func _get_eff_range(r: Regiment3D) -> float:
 	var elev := world.get_elevation_level(r.position.x, r.position.z)
 	if elev > 0:
 		base *= (1.0 + elev * 0.30)
+	if r.garrison_tower_id != "":
+		base *= 1.25
 	return base
 
 func _get_eff_damage(r: Regiment3D) -> float:
@@ -1185,6 +1282,16 @@ func _build_ui() -> void:
 	passives_box = HBoxContainer.new()
 	cmd_vb.add_child(passives_box)
 
+	btn_exit_garrison = Button.new()
+	btn_exit_garrison.text = "Sortir de la garnison"
+	btn_exit_garrison.visible = false
+	btn_exit_garrison.pressed.connect(func():
+		for r in _get_selected_allies():
+			r.exit_garrison(world)
+		_refresh_hud()
+	)
+	cmd_vb.add_child(btn_exit_garrison)
+
 	var st_hb := HBoxContainer.new()
 	cmd_vb.add_child(st_hb)
 	for pair in [["attack", "Attaque [1]"], ["defend", "Défense [2]"], ["retreat", "Repli [3]"]]:
@@ -1235,6 +1342,21 @@ func _build_ui() -> void:
 	btn_toggle_all_prod.text = "Lancer tout le recrutement"
 	btn_toggle_all_prod.pressed.connect(_toggle_all_production)
 	prod_hdr.add_child(btn_toggle_all_prod)
+
+	btn_supply_cart = Button.new()
+	btn_supply_cart.text = "Chariot Ravitaillement (55 Or)"
+	btn_supply_cart.pressed.connect(_send_supply_cart)
+	prod_hdr.add_child(btn_supply_cart)
+
+	fusion_box = HBoxContainer.new()
+	left_vb.add_child(fusion_box)
+	for fus in GameData.FUSIONS:
+		var fb := Button.new()
+		fb.text = "Fusion : %s" % fus["name"]
+		fb.tooltip_text = fus["label"]
+		var fid: String = fus["id"]
+		fb.pressed.connect(func(): _perform_fusion(fid))
+		fusion_box.add_child(fb)
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1504,7 +1626,8 @@ func _refresh_hud() -> void:
 		if lead.is_stealthed:
 			tag += " | FURTIF"
 		lbl_sel_name.text = "%s (%d/%d) — %d / %d PV%s" % [lead.def["name"], st["alive_count"], st["max_count"], int(st["hp"]), int(st["max_hp"]), tag]
-		lbl_sel_stats.text = "ATQ %d | Portée %.0fm | Vit %.1f | %s" % [int(_get_eff_damage(lead)), _get_eff_range(lead), _get_eff_speed(lead), lead.def["role"]]
+		btn_exit_garrison.visible = lead.garrison_tower_id != ""
+		lbl_sel_stats.text = "ATQ %d | Portée %.0fm | Moral %d%% | %s" % [int(_get_eff_damage(lead)), _get_eff_range(lead), int(lead.morale), lead.def["role"]]
 		for k in stance_btns.keys():
 			stance_btns[k].disabled = false
 		# Passifs de l'unité
@@ -1557,8 +1680,129 @@ func _refresh_hud() -> void:
 			steward_bld_list.add_child(row)
 		btn_toggle_all_prod.text = "Tout mettre en pause" if any_active else "Lancer tout le recrutement"
 
+		btn_supply_cart.disabled = gold < 55.0
 		for sid in support_btns.keys():
 			var cd: float = support_cds[sid]
 			support_btns[sid].disabled = cd > 0.0
 			var base_name := "Volée de Flèches" if sid == "volley" else ("Souffle de Dragon" if sid == "dragon" else ("Tempête de Givre" if sid == "frost" else "Cor de Ralliement"))
 			support_btns[sid].text = "%s (%ds)" % [base_name, ceili(cd)] if cd > 0.0 else base_name
+
+func _get_tower_by_id(tid: String) -> Dictionary:
+	for tw in world.towers:
+		if tw["id"] == tid:
+			return tw
+	return {}
+
+func _spawn_boss_telegraph(pos: Vector3, radius: float, dmg: float, dur: float) -> void:
+	var disc := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = radius
+	cyl.bottom_radius = radius
+	cyl.height = 0.22
+	disc.mesh = cyl
+	disc.position = Vector3(pos.x, world.get_height_at(pos.x, pos.z) + 0.16, pos.z)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.12, 0.12, 0.45)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.15, 0.1)
+	mat.emission_energy_multiplier = 2.2
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	disc.material_override = mat
+	fx_root.add_child(disc)
+	telegraphs.append({"node": disc, "pos": pos, "radius": radius, "dmg": dmg, "timer": dur})
+
+func _update_telegraphs_and_pings(delta: float) -> void:
+	for i in range(telegraphs.size() - 1, -1, -1):
+		var tg: Dictionary = telegraphs[i]
+		tg["timer"] -= delta
+		if tg["timer"] <= 0.0:
+			Effects3D.spawn_fire_explosion(fx_root, tg["pos"], tg["radius"])
+			sfx.play("fire")
+			_apply_splash(tg["pos"], tg["radius"], tg["dmg"], "enemy")
+			if is_instance_valid(tg["node"]):
+				tg["node"].queue_free()
+			telegraphs.remove_at(i)
+	for i in range(pings.size() - 1, -1, -1):
+		pings[i]["timer"] -= delta
+		if pings[i]["timer"] <= 0.0:
+			pings.remove_at(i)
+
+func _spawn_coop_ping(pos: Vector3, label: String) -> void:
+	if net.is_online:
+		rpc("rpc_ping", pos, label)
+	else:
+		_add_ping_local(pos, label)
+
+@rpc("any_peer", "call_local", "reliable")
+func rpc_ping(pos: Vector3, label: String) -> void:
+	_add_ping_local(pos, label)
+
+func _add_ping_local(pos: Vector3, label: String) -> void:
+	pings.append({"pos": pos, "label": label, "timer": 4.5})
+	sfx.play("select")
+
+func _send_supply_cart() -> void:
+	if net.is_online and not net.is_host:
+		rpc_id(1, "rpc_send_supply_cart")
+		return
+	_send_supply_cart_local()
+
+@rpc("any_peer", "call_local", "reliable")
+func rpc_send_supply_cart() -> void:
+	if net.is_online and not net.is_host:
+		return
+	_send_supply_cart_local()
+
+func _send_supply_cart_local() -> void:
+	if gold < 55.0:
+		return
+	gold -= 55.0
+	var cart := _spawn_regiment("supply_cart", Vector3(18.0, 0, 38.0), "defend")
+	cart.issue_move(Vector3(44.0, 0, 38.0), world, false)
+	sfx.play("order")
+	_show_banner("Chariot de Ravitaillement envoyé vers le Front !", 2.4)
+	_refresh_hud()
+
+func _perform_fusion(fid: String) -> void:
+	if net.is_online and not net.is_host:
+		rpc_id(1, "rpc_perform_fusion", fid)
+		return
+	_perform_fusion_local(fid)
+
+@rpc("any_peer", "call_local", "reliable")
+func rpc_perform_fusion(fid: String) -> void:
+	if net.is_online and not net.is_host:
+		return
+	_perform_fusion_local(fid)
+
+func _perform_fusion_local(fid: String) -> void:
+	var rec: Dictionary = {}
+	for f in GameData.FUSIONS:
+		if f["id"] == fid:
+			rec = f
+			break
+	if rec.is_empty() or gold < float(rec["cost"]):
+		return
+	var reg_a: Regiment3D = null
+	var reg_b: Regiment3D = null
+	for r in regiments:
+		if not r.alive or r.team != "ally":
+			continue
+		if reg_a == null and r.type_id == rec["a"]:
+			reg_a = r
+		elif reg_b == null and r != reg_a and r.type_id == rec["b"]:
+			reg_b = r
+	if reg_a == null or reg_b == null:
+		_show_banner("Fusion impossible : il faut %s !" % rec["label"], 2.4)
+		return
+	gold -= float(rec["cost"])
+	var spawn_pos := reg_a.position
+	reg_a.alive = false
+	reg_a.visible = false
+	reg_b.alive = false
+	reg_b.visible = false
+	var fused := _spawn_regiment(rec["result"], spawn_pos, "attack")
+	Effects3D.spawn_rally_wave(fx_root, spawn_pos, 6.5)
+	sfx.play("horn")
+	_show_banner("FUSION RÉUSSIE : %s !" % fused.def["name"], 3.0)
+	_refresh_hud()

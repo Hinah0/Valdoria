@@ -134,6 +134,26 @@ func burn_forest_at(pos: Vector3, radius: float = 6.5) -> int:
 			burned += 1
 	return burned
 
+func find_tower_at(pos: Vector3, max_dist: float = 4.5) -> Dictionary:
+	for tw in towers:
+		if tw["destroyed"]:
+			continue
+		if (tw["pos"] as Vector3).distance_to(pos) <= max_dist:
+			return tw
+	return {}
+
+func damage_tower(tw: Dictionary, raw_dmg: float, is_siege_or_fire: bool = false) -> bool:
+	if tw.is_empty() or tw["destroyed"]:
+		return false
+	var mult := 2.0 if is_siege_or_fire else 0.75
+	tw["hp"] = maxf(0.0, float(tw["hp"]) - raw_dmg * mult)
+	if tw["hp"] <= 0.0:
+		tw["destroyed"] = true
+		if is_instance_valid(tw["node"]):
+			(tw["node"] as Node3D).scale = Vector3(1.15, 0.22, 1.15)
+		return true
+	return false
+
 func reset_round_world(new_ambiance: String) -> void:
 	for t in trees:
 		t["burned"] = false

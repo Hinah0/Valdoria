@@ -11,6 +11,18 @@ var main_ref: Node = null
 var drag_rect: Rect2 = Rect2()
 var is_dragging: bool = false
 
+func get_minimap_rect() -> Rect2:
+	var vp := get_viewport_rect().size
+	return Rect2(14.0, vp.y - 144.0, 204.0, 130.0)
+
+func minimap_to_world(screen_pos: Vector2) -> Variant:
+	var mm := get_minimap_rect()
+	if not mm.has_point(screen_pos):
+		return null
+	var fx := (screen_pos.x - mm.position.x) / mm.size.x
+	var fz := (screen_pos.y - mm.position.y) / mm.size.y
+	return Vector3(fx * BattleWorld3D.MAP_W, 0.0, fz * BattleWorld3D.MAP_H)
+
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -75,10 +87,21 @@ func _draw() -> void:
 			draw_rect(Rect2(bx - 1, by - 7, bar_w + 2, 5), Color(0.08, 0.06, 0.04, 0.9))
 			draw_rect(Rect2(bx, by - 6, maxf(2.0, bar_w * clampf(st["windup_ratio"], 0.0, 1.0)), 3), Color(0.98, 0.82, 0.22))
 
-		# Badges tactiques (Rempart / Furtif / Hauteur)
+		# Barre de Moral (bleue / orange en déroute) sous la barre de PV
+		if reg.morale < 96.0:
+			var mcol := Color(1.0, 0.52, 0.15) if reg.routed else Color(0.28, 0.72, 1.0)
+			draw_rect(Rect2(bx, by + 6, maxf(1.0, bar_w * clampf(reg.morale / 100.0, 0.0, 1.0)), 2.5), mcol)
+
+		# Badges tactiques (Garnison / Déroute / Rempart / Furtif / Hauteur)
 		var badge := ""
 		var bcol := Color(0.98, 0.82, 0.25)
-		if reg.is_stealthed and reg.team == "ally":
+		if reg.garrison_tower_id != "":
+			badge = "GARNISON"
+			bcol = Color(1.0, 0.92, 0.55)
+		elif reg.routed:
+			badge = "DÉROUTE"
+			bcol = Color(1.0, 0.45, 0.15)
+		elif reg.is_stealthed and reg.team == "ally":
 			badge = "FURTIF"
 			bcol = Color(0.52, 0.96, 0.62)
 		elif reg.cohesion_bonus and reg.team == "ally":
@@ -91,7 +114,65 @@ func _draw() -> void:
 			var bsz := font.get_string_size(badge, HORIZONTAL_ALIGNMENT_CENTER, -1, 11)
 			draw_string(font, Vector2(sp.x - bsz.x * 0.5, by - 9), badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, bcol)
 
-	# 3. Cadre de sélection au clic gauche glissé
+	# 2b. Barres de PV des Tours de Guet endommagées
+	for tw in main_ref.world.towers:
+		if tw["destroyed"] or float(tw["hp"]) >= float(tw["max_hp"]) * 0.99:
+			continue
+		var tp: Vector3 = tw["pos"] + Vector3(0, 9.6, 0)
+		if cam.is_position_behind(tp):
+			continue
+		var tsp := cam.unproject_position(tp)
+		var tratio := clampf(float(tw["hp"]) / float(tw["max_hp"]), 0.0, 1.0)
+		draw_rect(Rect2(tsp.x - 24, tsp.y - 4, 48, 7), Color(0.08, 0.06, 0.04, 0.9))
+		draw_rect(Rect2(tsp.x - 23, tsp.y - 3, maxf(2.0, 46.0 * tratio), 5), Color(0.96, 0.62, 0.12))
+
+	# 2c. Pings tactiques Coop
+	for ping in main_ref.pings:
+		var pp: Vector3 = ping["pos"] + Vector3(0, 1.5, 0)
+		if cam.is_position_behind(pp):
+			continue
+		var psp := cam.unproject_position(pp)
+		var pr := 10.0 + fmod(Time.get_ticks_msec() * 0.04, 18.0)
+		draw_arc(psp, pr, 0, TAU, 20, Color(0.45, 0.82, 1.0), 2.0)
+		draw_string(font, Vector2(psp.x - 36, psp.y - 16), ping["label"], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.65, 0.92, 1.0))
+
+	# 3. Minimap tactique interactive en bas à gauche
+	_draw_minimap()
+
+	# 4. Cadre de sélection au clic gauche glissé
 	if is_dragging and drag_rect.size.length() > 6.0:
 		draw_rect(drag_rect, Color(0.95, 0.78, 0.30, 0.16))
 		draw_rect(drag_rect, Color(0.95, 0.78, 0.30, 0.92), false, 1.8)
+
+func _draw_minimap() -> void:
+	var mm := get_minimap_rect()
+	draw_rect(Rect2(mm.position - Vector2(3, 3), mm.size + Vector2(6, 6)), Color(0.10, 0.07, 0.05, 0.94))
+	draw_rect(mm, Color(0.19, 0.36, 0.16, 0.95))
+	# Rivière
+	var rx_mid := mm.position.x + mm.size.x * 0.5
+	draw_rect(Rect2(rx_mid - 4, mm.position.y, 8, mm.size.y), Color(0.16, 0.48, 0.78))
+	# 3 Ponts
+	for bz in BattleWorld3D.BRIDGE_ZS:
+		var by: float = mm.position.y + (float(bz) / BattleWorld3D.MAP_H) * mm.size.y
+		draw_rect(Rect2(rx_mid - 6, by - 2.5, 12, 5), Color(0.66, 0.56, 0.42))
+	# Points stratégiques
+	for cp in main_ref.world.capture_points:
+		var cpos: Vector3 = cp["pos"]
+		var cx: float = mm.position.x + (cpos.x / BattleWorld3D.MAP_W) * mm.size.x
+		var cz: float = mm.position.y + (cpos.z / BattleWorld3D.MAP_H) * mm.size.y
+		var col := Color(0.32, 0.72, 1.0) if cp["owner"] == "ally" else (Color(0.95, 0.28, 0.28) if cp["owner"] == "enemy" else Color(0.96, 0.86, 0.35))
+		draw_rect(Rect2(cx - 2.5, cz - 2.5, 5, 5), col)
+	# Régiments
+	for reg in main_ref.regiments:
+		if not reg.alive or not reg.visible:
+			continue
+		var ux: float = mm.position.x + (float(reg.position.x) / BattleWorld3D.MAP_W) * mm.size.x
+		var uz: float = mm.position.y + (float(reg.position.z) / BattleWorld3D.MAP_H) * mm.size.y
+		var ucol := (Color(1.0, 0.88, 0.25) if reg.selected else Color(0.35, 0.75, 1.0)) if reg.team == "ally" else Color(1.0, 0.30, 0.30)
+		draw_circle(Vector2(ux, uz), 3.0 if reg.team == "ally" else 2.6, ucol)
+	# Position caméra
+	var tpos: Vector3 = main_ref.rts_cam.target_pos
+	var cam_x: float = mm.position.x + (tpos.x / BattleWorld3D.MAP_W) * mm.size.x
+	var cam_z: float = mm.position.y + (tpos.z / BattleWorld3D.MAP_H) * mm.size.y
+	draw_rect(Rect2(cam_x - 14, cam_z - 9, 28, 18), Color(1, 1, 1, 0.85), false, 1.3)
+	draw_rect(Rect2(mm.position - Vector2(3, 3), mm.size + Vector2(6, 6)), Color(0.76, 0.58, 0.25), false, 2.2)

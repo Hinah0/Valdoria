@@ -27,6 +27,11 @@ var stealth_reveal_timer: float = 0.0
 var rally_buff_timer: float = 0.0
 var frost_timer: float = 0.0
 var revive_pool: float = 0.0
+var morale: float = 100.0
+var routed: bool = false
+var garrison_tower_id: String = ""
+var target_tower_id: String = ""
+var boss_slam_cd: float = 6.5
 
 var soldiers: Array[Dictionary] = [] # {node, hp, max_hp, alive, cd, windup, offset, phase, upgrade_mesh, anim_player, cur_anim}
 var sel_ring: MeshInstance3D
@@ -42,6 +47,11 @@ const WEAPON_BY_UNIT := {
 	"mage": ["res://assets/models/staff.gltf", "res://assets/models/spellbook_open.gltf"],
 	"healer": ["res://assets/models/staff.gltf", ""],
 	"witcher": ["res://assets/models/dagger.gltf", "res://assets/models/sword_1handed.gltf"],
+	"trebuchet": ["res://assets/models/axe_2handed.gltf", ""],
+	"supply_cart": ["res://assets/models/mug_full.gltf", ""],
+	"runic_knight": ["res://assets/models/sword_2handed_color.gltf", "res://assets/models/shield_square_color.gltf"],
+	"fire_archer": ["res://assets/models/bow_withString.gltf", ""],
+	"royal_guard": ["res://assets/models/sword_2handed_color.gltf", "res://assets/models/shield_badge_color.gltf"],
 	"orc_infantry": ["res://assets/models/axe_1handed.gltf", "res://assets/models/shield_round_barbarian.gltf"],
 	"orc_archer": ["res://assets/models/bow.gltf", ""],
 	"demon": ["res://assets/models/axe_2handed.gltf", ""],
@@ -343,10 +353,27 @@ func get_stats() -> Dictionary:
 		"windup_ratio": max_windup / maxf(0.01, float(def.get("windup", 0.0))) if float(def.get("windup", 0.0)) > 0.0 else 0.0,
 	}
 
+func enter_garrison(tw: Dictionary) -> void:
+	garrison_tower_id = tw["id"]
+	waypoints.clear()
+	target_tower_id = ""
+	var tp: Vector3 = tw["pos"]
+	position = Vector3(tp.x, tp.y + 5.6, tp.z)
+
+func exit_garrison(world: BattleWorld3D) -> void:
+	if garrison_tower_id == "":
+		return
+	garrison_tower_id = ""
+	position.x += 3.5 if team == "ally" else -3.5
+	position.y = world.get_height_at(position.x, position.z)
+
 func issue_move(dest: Vector3, world: BattleWorld3D, append: bool = false) -> void:
 	if def.get("is_healer", false):
 		return # Le Sanctuaire de Soin est 100 % statique !
+	if garrison_tower_id != "":
+		exit_garrison(world)
 	target_reg = null
+	target_tower_id = ""
 	if not append:
 		waypoints.clear()
 	var origin := waypoints[-1] if waypoints.size() > 0 else position
@@ -378,14 +405,17 @@ func apply_damage(raw_dmg: float, armor_bonus: float, is_monster_bonus: float = 
 		return
 	var target_s: Dictionary = living[randi() % living.size()]
 	var stance_armor := 0.30 if stance == "defend" else 0.0
-	var coh_armor := 0.15 if (cohesion_bonus and (type_id == "infantry" or type_id == "pikeman")) else 0.0
-	var total_armor := clampf(float(def.get("armor", 0.1)) + stance_armor + armor_bonus + coh_armor, 0.0, 0.84)
+	var coh_armor := 0.15 if (cohesion_bonus and (type_id == "infantry" or type_id == "pikeman" or type_id == "royal_guard")) else 0.0
+	var gar_armor := 0.45 if garrison_tower_id != "" else 0.0
+	var total_armor := clampf(float(def.get("armor", 0.1)) + stance_armor + armor_bonus + coh_armor + gar_armor, 0.0, 0.86)
 	var dmg := maxf(1.0, raw_dmg * is_monster_bonus * (1.0 - total_armor))
 	target_s["hp"] -= dmg
+	morale = maxf(0.0, morale - 3.2)
 	if target_s["hp"] <= 0.0:
 		target_s["hp"] = 0.0
 		target_s["alive"] = false
 		(target_s["node"] as Node3D).visible = false
+		morale = maxf(0.0, morale - 7.5)
 	var any_alive := false
 	for s in soldiers:
 		if s["alive"]:
