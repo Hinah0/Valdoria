@@ -582,26 +582,34 @@ window.GameEngine = (function () {
     if (roundNum === 1) {
       createRegiment('orc_infantry', 72 * T, 27 * T, 'defend');
       createRegiment('orc_archer', 71 * T, 22 * T, 'defend');
-      createRegiment('orc_infantry', 72 * T, 42 * T, 'defend');
-      state.enemyReserveQueue = ['orc_infantry', 'orc_archer', 'orc_infantry'];
+      createRegiment('demon', 72 * T, 42 * T, 'defend');
+      state.enemyReserveQueue = ['demon', 'orc_archer', 'blood_monster'];
     } else if (roundNum === 2) {
       createRegiment('orc_infantry', 74 * T, 26.5 * T, 'defend');
       createRegiment('orc_archer', 72 * T, 22 * T, 'defend');
-      createRegiment('troll', 73 * T, 28 * T, 'defend');
-      createRegiment('orc_infantry', 73 * T, 42 * T, 'defend');
+      createRegiment('blood_monster', 73 * T, 28 * T, 'defend');
+      createRegiment('demon', 73 * T, 42 * T, 'defend');
       createRegiment('orc_archer', 71 * T, 44 * T, 'defend');
-      state.enemyReserveQueue = ['orc_infantry', 'troll', 'orc_archer', 'orc_infantry', 'troll'];
+      state.enemyReserveQueue = ['demon', 'blood_monster', 'orc_archer', 'orc_infantry', 'troll'];
     } else {
       // Manches 3, 4, 5, 6... ∞ : génération procédurale à difficulté croissante + Boss toutes les 3 manches !
       if (cfg.isBossRound) {
         createRegiment('warlord_boss', 76 * T, 27 * T, 'defend');
       }
-      const trollCount = Math.min(4, 1 + Math.floor(roundNum / 2));
-      const infCount = Math.min(5, 2 + Math.floor(roundNum / 3));
+      const trollCount = Math.min(3, 1 + Math.floor(roundNum / 3));
+      const demonCount = Math.min(4, 1 + Math.floor(roundNum / 2));
+      const bloodCount = Math.min(3, 1 + Math.floor(roundNum / 2));
+      const infCount = Math.min(4, 1 + Math.floor(roundNum / 3));
       const arcCount = Math.min(3, 1 + Math.floor(roundNum / 3));
 
       for (let i = 0; i < infCount; i++) {
         createRegiment('orc_infantry', (73 + (i % 3)) * T, (14 + i * 7) * T, 'defend');
+      }
+      for (let i = 0; i < demonCount; i++) {
+        createRegiment('demon', (72 + (i % 3)) * T, (17 + i * 8) * T, 'defend');
+      }
+      for (let i = 0; i < bloodCount; i++) {
+        createRegiment('blood_monster', 74 * T, (21 + i * 10) * T, 'defend');
       }
       for (let i = 0; i < arcCount; i++) {
         createRegiment('orc_archer', 71 * T, (20 + i * 11) * T, 'defend');
@@ -612,7 +620,7 @@ window.GameEngine = (function () {
 
       // Réserves progressives croissantes (Cap ennemi de la manche)
       const reserveTotal = Math.min(12, 4 + roundNum);
-      const pool = ['orc_infantry', 'orc_archer', 'troll', 'orc_infantry'];
+      const pool = ['demon', 'blood_monster', 'orc_infantry', 'orc_archer', 'troll'];
       state.enemyReserveQueue = [];
       for (let i = 0; i < reserveTotal; i++) {
         state.enemyReserveQueue.push(pool[i % pool.length]);

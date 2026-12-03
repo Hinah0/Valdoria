@@ -845,8 +845,9 @@ window.Sprites = (function () {
     }
   }
 
-  // --- SPRITE SHEETS EXTERNES (Tiny RPG Character Asset Pack + Fantasy UI) ---
+  // --- SPRITE SHEETS EXTERNES (Tiny RPG Packs 01 & 02 + Fantasy UI + Grass Land World) ---
   const sheets = {};
+  const world = {};
   const SHEET_DEFS = {
     soldier_idle: { src: 'assets/characters/soldier_idle.png', frames: 6 },
     soldier_walk: { src: 'assets/characters/soldier_walk.png', frames: 8 },
@@ -855,8 +856,25 @@ window.Sprites = (function () {
     orc_idle: { src: 'assets/characters/orc_idle.png', frames: 6 },
     orc_walk: { src: 'assets/characters/orc_walk.png', frames: 8 },
     orc_attack: { src: 'assets/characters/orc_attack.png', frames: 6 },
+    demon_idle: { src: 'assets/characters/demon_idle.png', frames: 6 },
+    demon_walk: { src: 'assets/characters/demon_walk.png', frames: 8 },
+    demon_attack: { src: 'assets/characters/demon_attack.png', frames: 7 },
+    blood_idle: { src: 'assets/characters/blood_idle.png', frames: 6 },
+    blood_walk: { src: 'assets/characters/blood_walk.png', frames: 8 },
+    blood_attack: { src: 'assets/characters/blood_attack.png', frames: 8 },
     arrow: { src: 'assets/characters/arrow.png', frames: 1 },
     dragon_hp_bar: { src: 'assets/ui/dragon_hp_bar.png', frames: 8 },
+  };
+
+  const WORLD_DEFS = {
+    tree: 'assets/world/tree.png',
+    bush_flower: 'assets/world/bush_flower.png',
+    bush_green: 'assets/world/bush_green.png',
+    rock_a: 'assets/world/rock_a.png',
+    rock_b: 'assets/world/rock_b.png',
+    grass_tex: 'assets/world/grass_tex.png',
+    cobble_tex: 'assets/world/cobble_tex.png',
+    tall_grass: 'assets/world/tall_grass.png',
   };
 
   function loadExternalSheets() {
@@ -867,18 +885,27 @@ window.Sprites = (function () {
       };
       img.src = def.src;
     }
+    for (const [key, src] of Object.entries(WORLD_DEFS)) {
+      const img = new Image();
+      img.onload = () => {
+        world[key] = { img, ready: true };
+      };
+      img.src = src;
+    }
   }
 
-  // Dessine une unité animée depuis les sprite sheets PNG (Soldat & Orc) si disponible.
-  // Retourne true si dessiné, false pour retomber sur le sprite pixel-art procédural.
+  // Dessine une unité animée depuis les sprite sheets PNG.
+  // Chaque unité garde son identité propre : Soldat = Fantassins uniquement (Archers/Piquiers gardent leur propre sprite distinct !)
   function drawAnimatedUnit(ctx, spriteKey, animState, animTime, leftX, topY, dw, dh) {
     let sheetKey = null;
-    if (spriteKey === 'infantry' || spriteKey === 'pikeman' || spriteKey === 'royal_guard' || spriteKey === 'steel_phalanx') {
+    if (spriteKey === 'infantry') {
       sheetKey = animState === 'attack' ? 'soldier_attack' : animState === 'walk' ? 'soldier_walk' : 'soldier_idle';
-    } else if (spriteKey === 'archer' || spriteKey === 'fire_archer') {
-      sheetKey = animState === 'attack' ? 'soldier_bow' : animState === 'walk' ? 'soldier_walk' : 'soldier_idle';
-    } else if (spriteKey === 'goblin' || spriteKey === 'orc' || spriteKey === 'boss_warlord') {
+    } else if (spriteKey === 'orc_infantry' || spriteKey === 'warlord_boss') {
       sheetKey = animState === 'attack' ? 'orc_attack' : animState === 'walk' ? 'orc_walk' : 'orc_idle';
+    } else if (spriteKey === 'demon') {
+      sheetKey = animState === 'attack' ? 'demon_attack' : animState === 'walk' ? 'demon_walk' : 'demon_idle';
+    } else if (spriteKey === 'blood_monster') {
+      sheetKey = animState === 'attack' ? 'blood_attack' : animState === 'walk' ? 'blood_walk' : 'blood_idle';
     }
     if (!sheetKey) return false;
     const sh = sheets[sheetKey];
@@ -890,9 +917,8 @@ window.Sprites = (function () {
     const sy = 28;
     const sw = 40;
     const shh = 40;
-    // Agrandit légèrement la boîte pour compenser les marges autour du personnage dans le 40x40
-    const padX = dw * 0.42;
-    const padY = dh * 0.42;
+    const padX = dw * 0.45;
+    const padY = dh * 0.45;
     ctx.drawImage(sh.img, sx, sy, sw, shh, leftX - padX, topY - padY, dw + padX * 2, dh + padY * 2);
     return true;
   }
@@ -901,8 +927,11 @@ window.Sprites = (function () {
     buildTiles();
     buildBuildings();
     buildUnits();
+    // Sprites de référence 16x16 pour les dimensions des 2 nouveaux monstres (rendus via PNG animés)
+    if (!cache.units.demon) cache.units.demon = cache.units.orc_infantry;
+    if (!cache.units.blood_monster) cache.units.blood_monster = cache.units.troll;
     loadExternalSheets();
   }
 
-  return { init, cache, sheets, TILE, drawUpgradeOverlays, drawAnimatedUnit };
+  return { init, cache, sheets, world, TILE, drawUpgradeOverlays, drawAnimatedUnit };
 })();
