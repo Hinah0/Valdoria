@@ -549,9 +549,19 @@ window.GameMap = (function () {
           c = cameFrom[c];
         }
         path.reverse();
+        // Lissage intelligent : garde toujours chaque virage (changement de direction) pour ne jamais couper un coin de mur !
         const smooth = [];
         for (let i = 0; i < path.length; i++) {
-          if (i % 2 === 1 || i === path.length - 1) smooth.push(path[i]);
+          if (i === 0 || i === path.length - 1) {
+            smooth.push(path[i]);
+          } else {
+            const prev = path[i - 1];
+            const curr = path[i];
+            const next = path[i + 1];
+            const dx1 = curr.x - prev.x, dy1 = curr.y - prev.y;
+            const dx2 = next.x - curr.x, dy2 = next.y - curr.y;
+            if (dx1 !== dx2 || dy1 !== dy2) smooth.push(curr);
+          }
         }
         return smooth;
       }

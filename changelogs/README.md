@@ -4,6 +4,7 @@ Retrouvez ici toutes les évolutions du jeu, classées de la plus récente à la
 
 | Version | Date | Résumé |
 | :--- | :--- | :--- |
+| **[v0.13.0](v0.13.0-correctif-murs-furtivite-et-inspection-ennemie.md)** | 03/12/2026 | Correctif blocage dans les murs, révélation des unités furtives au tir (3,5s) et détection à 1/3 de vision, plus inspection des unités ennemies au clic gauche |
 | **[v0.12.1](v0.12.1-hautes-herbes-et-fleurs.md)** | 03/12/2026 | Ajout de hautes herbes ondulantes au vent et de fleurs sauvages sur les prairies du Front et du Domaine |
 | **[v0.12.0](v0.12.0-sanctuaire-statique-menu-epure-ferronnerie.md)** | 03/12/2026 | Sanctuaire de Soin 100% statique corrigé (+ croix vertes), suppression jauge Soutien (recharge 2m30), menu supérieur épuré (blocs verticaux + écrou Paramètres) et bordures pierre/ferronnerie |
 | **[v0.11.0](v0.11.0-hud-bas-droite-tooltips-et-queue-deplacements.md)** | 03/12/2026 | Suppression de la barre de régiments, bloc unifié Portrait + Passifs en bas à droite avec infobulles au survol, et file de déplacements programmés (`Shift + Clic droit` A → B → C) |

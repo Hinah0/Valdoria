@@ -127,6 +127,7 @@
   let lobbyOpen = true;
 
   let cursorTool = null;
+  let inspectedEnemyId = null; // ID d'une unité adverse cliquée pour inspection (lecture seule)
   let lastMouseWorld = null;
   let lastMouseScreen = null;
   let stewardMapMode = 'backlane'; // 'backlane' (Domaine) | 'front' (Champ de bataille)
@@ -400,10 +401,47 @@
       elEndOverlay.classList.add('hidden');
     }
 
-    // --- HUD COMMANDANT (Bloc unifié en bas à droite : Portrait + Stats + Passifs en boutons avec Tooltips) ---
+    // --- HUD COMMANDANT (Bloc unifié en bas à droite : Portrait + Stats + Passifs OU Inspection ennemie en lecture seule) ---
     if (state.activeViewRole === 'commander') {
       const selected = getSelectedAllies();
-      if (selected.length === 0) {
+      const inspectedEnemy =
+        selected.length === 0 && inspectedEnemyId
+          ? state.regiments.find((r) => r.id === inspectedEnemyId && r.alive && r.team === 'enemy' && window.GameMap.isVisibleWorld(r.x, r.y))
+          : null;
+      if (!inspectedEnemy && selected.length === 0) inspectedEnemyId = null;
+
+      barCommander.classList.toggle('enemy-inspect', !!inspectedEnemy);
+
+      if (inspectedEnemy) {
+        const st = E.getRegimentStats(inspectedEnemy);
+        const pct = Math.round((st.totalHp / st.maxHp) * 100);
+        const elev = window.GameMap.getElevationWorld(inspectedEnemy.x, inspectedEnemy.y);
+        const effRange = Math.round(E.getRegimentEffectiveRange(inspectedEnemy));
+        const effArmor = Math.round((inspectedEnemy.def.armor + STANCES[inspectedEnemy.stance].armorBonus) * 100);
+        const moralVal = Math.round(inspectedEnemy.morale ?? 100);
+
+        drawUnitPortrait(inspectedEnemy);
+        elPortraitHpText.textContent = `${Math.round(st.totalHp)} / ${Math.round(st.maxHp)} PV`;
+        elPortraitHpFill.style.width = `${pct}%`;
+        elPortraitHpFill.classList.add('low');
+        elSelectionInfo.innerHTML = `<b style="color:#fca5a5;">☠️ ${inspectedEnemy.def.name}</b> (${st.aliveCount}/${st.maxCount}) — ${inspectedEnemy.def.roleText}`;
+        elUnitStatsRow.innerHTML = `
+          <span class="stat-chip">⚔️ ${Math.round(inspectedEnemy.def.damage * E.getRoundConfig(state.round).enemyDmgMult)}</span>
+          <span class="stat-chip">🛡️ ${effArmor}%</span>
+          <span class="stat-chip">👟 ${Math.round(inspectedEnemy.def.speed)}</span>
+          <span class="stat-chip">🎯 ${effRange}</span>
+          <span class="stat-chip">💙 ${moralVal}%</span>
+          ${elev > 0 ? `<span class="stat-chip high">▲ +${elev}</span>` : ''}
+        `;
+        stanceButtons.forEach((b) => {
+          b.disabled = true;
+          b.classList.remove('active');
+        });
+        if (lastPassivesSig !== 'ENEMY_INSPECT') {
+          lastPassivesSig = 'ENEMY_INSPECT';
+          elUnitPassivesList.innerHTML = '<span class="enemy-readonly-tag">Unité adverse — Inspection uniquement</span>';
+        }
+      } else if (selected.length === 0) {
         drawUnitPortrait(null);
         elPortraitHpText.textContent = '—';
         elPortraitHpFill.style.width = '0%';
@@ -457,6 +495,7 @@
       }
 
       // Boutons compacts des Passifs d'Unité intégrés dans le bloc Portrait + Tooltip au survol !
+      if (!inspectedEnemy) {
       const leadType = selected.length > 0 ? selected[0].typeId : '';
       const passivesList = leadType ? window.UnitDefs.UNIT_PASSIVES[leadType] || [] : [];
       const passSig =
@@ -503,6 +542,7 @@
             elUnitPassivesList.appendChild(btn);
           }
         }
+      }
       }
     }
 
@@ -1013,7 +1053,7 @@
       if (w < 6 && h < 6) {
         const world = window.Renderer.screenToWorld(canvas, dragBox.x2, dragBox.y2);
         let best = null;
-        let bestDist = 30;
+        let bestDist = 32;
         for (const r of allies) {
           const d = Math.hypot(r.x - world.x, r.y - world.y);
           if (d < bestDist) {
@@ -1022,10 +1062,23 @@
           }
         }
         if (best) {
+          inspectedEnemyId = null;
           best.selected = true;
           if (window.SoundFX) window.SoundFX.playUnitSelect(best.typeId);
+        } else {
+          // Aucun allié cliqué -> vérifie si on clique sur une unité ennemie visible pour l'inspecter (lecture seule) !
+          let bestEnemy = null;
+          let bestEDist = 32;
+          for (const r of window.GameEngine.state.regiments) {
+            if (!r.alive || r.team !== 'enemy') continue;
+            if (!window.GameMap.isVisibleWorld(r.x, r.y)) continue;
+            const d = Math.hypot(r.x - world.x, r.y - world.y);
+            if (d < bestEDist) { bestEDist = d; bestEnemy = r; }
+          }
+          inspectedEnemyId = bestEnemy ? bestEnemy.id : null;
         }
       } else {
+        inspectedEnemyId = null;
         // Sélection par cadre en coordonnées écran (100% précise en 3D isométrique !)
         const minX = Math.min(dragBox.x1, dragBox.x2);
         const maxX = Math.max(dragBox.x1, dragBox.x2);

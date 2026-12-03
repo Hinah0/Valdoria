@@ -439,6 +439,7 @@ window.GameEngine = (function () {
       routed: false,
       garrisonId: null,
       isStealthed: false,
+      stealthRevealTimer: 0, // Révélé temporairement après un tir (opportunité de riposte !)
       forgeBuffed,
       bossSlamCd: 6.0,
       soldiers,
@@ -1039,11 +1040,13 @@ window.GameEngine = (function () {
     let bestD2 = maxDist * maxDist;
     const isArtillery = attackerReg && (attackerReg.def.tags || []).includes('siege');
     const bonusElev = attackerReg && attackerReg.garrisonId ? 1 : 0;
+    // Détection des unités furtives à exactement 1/3 du champ de vision normal de l'observateur !
+    const viewerVisionTiles = (attackerReg && attackerReg.def.vision) || 9;
+    const stealthDetectDist = (viewerVisionTiles * window.GameMap.TILE) / 3;
 
     for (const reg of state.regiments) {
       if (!reg.alive || reg.team === myTeam) continue;
-      // Les unités furtives en forêt ne sont détectées qu'à très courte portée (42px) !
-      const stealthLimit = reg.isStealthed ? Math.min(maxDist, 42) : maxDist;
+      const stealthLimit = reg.isStealthed ? Math.min(maxDist, stealthDetectDist) : maxDist;
       const limit2 = stealthLimit * stealthLimit;
       for (const s of reg.soldiers) {
         if (!s.alive) continue;
@@ -1053,9 +1056,7 @@ window.GameEngine = (function () {
         if (d2 >= bestD2 || d2 > limit2) continue;
 
         // VISION OBLIGATOIRE POUR ATTAQUER :
-        // 1) Côté allié : la cible doit être dans le champ de vision (hors brouillard)
         if (myTeam === 'ally' && !window.GameMap.isVisibleWorld(s.x, s.y)) continue;
-        // 2) Ligne de vue directe obligatoire (sauf pour l'artillerie/trébuchets qui tirent en cloche sur cible repérée)
         if (!isArtillery && d2 > 22 * 22 && !window.GameMap.hasLineOfSight(x, y, s.x, s.y, bonusElev)) continue;
 
         bestD2 = d2;
@@ -1571,8 +1572,16 @@ window.GameEngine = (function () {
         reg.stance = 'defend';
       }
 
-      // Furtivité en forêt
-      reg.isStealthed = !!(reg.def.canStealth && !reg.garrisonId && window.GameMap.isNearForest(reg.x, reg.y));
+      // Furtivité en forêt (désactivée pendant 3,5s après un tir pour permettre la riposte !)
+      if (reg.stealthRevealTimer > 0) {
+        reg.stealthRevealTimer = Math.max(0, reg.stealthRevealTimer - dt);
+      }
+      reg.isStealthed = !!(
+        reg.def.canStealth &&
+        !reg.garrisonId &&
+        (reg.stealthRevealTimer || 0) <= 0 &&
+        window.GameMap.isNearForest(reg.x, reg.y)
+      );
 
       // Aura de soin + moral : Sanctuaire de Soin (100% statique, vérifie chaque soldat individuellement !) & Chariot
       if ((reg.def.isLogistics || reg.def.isStaticHealer) && reg.def.healAuraRadius) {
@@ -1731,17 +1740,22 @@ window.GameEngine = (function () {
           regMoving = true;
         }
       } else if (reg.stance === 'attack') {
-        const near = findNearestEnemySoldier(reg.x, reg.y, reg.team, reg.def.aggroRange);
+        const near = findNearestEnemySoldier(reg.x, reg.y, reg.team, reg.def.aggroRange, reg);
         if (near && near.dist > reg.def.range * 0.9) {
           const dx = near.soldier.x - reg.x;
           const dy = near.soldier.y - reg.y;
           const dist = Math.hypot(dx, dy) || 1;
           const nx = reg.x + (dx / dist) * regSpeed * 0.7 * dt;
           const ny = reg.y + (dy / dist) * regSpeed * 0.7 * dt;
-          if (window.GameMap.isWalkableWorld(nx, ny)) {
+          const curTx = Math.floor(reg.x / 16), curTy = Math.floor(reg.y / 16);
+          const nextTx = Math.floor(nx / 16), nextTy = Math.floor(ny / 16);
+          if (window.GameMap.canStepBetween(curTx, curTy, nextTx, nextTy)) {
             reg.x = nx;
             reg.y = ny;
             regMoving = true;
+          } else {
+            // Contourne automatiquement un mur/obstacle au lieu de s'y bloquer !
+            reg.path = window.GameMap.findPath(reg.x, reg.y, near.soldier.x, near.soldier.y);
           }
         }
       }
@@ -1756,6 +1770,15 @@ window.GameEngine = (function () {
 
         let goalX = reg.x + offsets[i].dx;
         let goalY = reg.y + offsets[i].dy;
+        if (!window.GameMap.isWalkableWorld(goalX, goalY)) {
+          goalX = reg.x;
+          goalY = reg.y;
+        }
+        // Dégagement automatique si un soldat se retrouve dans un mur/coin
+        if (!window.GameMap.isWalkableWorld(s.x, s.y)) {
+          s.x += (reg.x - s.x) * Math.min(1, dt * 6);
+          s.y += (reg.y - s.y) * Math.min(1, dt * 6);
+        }
 
         let targetInfo = null;
         if (reg.stance !== 'retreat' && !reg.def.isLogistics && !reg.def.isStaticHealer) {
@@ -1795,8 +1818,19 @@ window.GameEngine = (function () {
           } else if (window.GameMap.isWalkableWorld(s.x, ny)) {
             s.y = ny;
           } else {
-            s.x += (reg.x - s.x) * Math.min(1, dt * 3);
-            s.y += (reg.y - s.y) * Math.min(1, dt * 3);
+            // Dégagement fluide autour d'un coin de mur en glissant vers le centre du régiment
+            const cx = reg.x - s.x;
+            const cy = reg.y - s.y;
+            const cd = Math.hypot(cx, cy) || 1;
+            const gx = s.x + (cx / cd) * step;
+            const gy = s.y + (cy / cd) * step;
+            if (window.GameMap.isWalkableWorld(gx, gy)) {
+              s.x = gx;
+              s.y = gy;
+            } else {
+              s.x += (reg.x - s.x) * Math.min(1, dt * 5);
+              s.y += (reg.y - s.y) * Math.min(1, dt * 5);
+            }
           }
           s.facing = dx >= 0 ? 1 : -1;
           s.walkPhase += dt * 10;
@@ -1855,6 +1889,11 @@ window.GameEngine = (function () {
         }
 
         if (readyToFire) {
+          // Tirer révèle temporairement une unité furtive pendant 3,5s (opportunité de riposte !)
+          if (reg.def.canStealth) {
+            reg.stealthRevealTimer = 3.5;
+            reg.isStealthed = false;
+          }
           s.cooldown = reg.def.attackCooldown * pMods.cooldownMult * relicCdMult * (0.9 + Math.random() * 0.2);
           s.facing = targetInfo.soldier.x >= s.x ? 1 : -1;
           const dmg = reg.def.damage * stance.damageMult * buffDmg * forgeDmg * elevDmgMult * pMods.damageMult * counterMult * relicDmgMult;
