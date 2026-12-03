@@ -43,8 +43,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "  Move-Item $src $gameDir;" ^
   "  Remove-Item $pZip, $tmp -Recurse -Force;" ^
   "  if ($remoteSha -ne '') { Set-Content -Path $verFile -Value $remoteSha }" ^
+  "  Write-Host 'Preparation des modeles 3D (quelques secondes)...' -ForegroundColor Yellow;" ^
+  "  Start-Process -FilePath $godotExe.FullName -ArgumentList '--headless', '--path', $gameDir, '--import', '--quit' -Wait -NoNewWindow;" ^
   "  Write-Host 'Mise a jour terminee !' -ForegroundColor Green;" ^
   "} else {" ^
+  "  if (-not (Test-Path (Join-Path $gameDir '.godot\global_script_class_cache.cfg'))) {" ^
+  "    Write-Host 'Preparation des modeles 3D (premiere fois)...' -ForegroundColor Yellow;" ^
+  "    Start-Process -FilePath $godotExe.FullName -ArgumentList '--headless', '--path', $gameDir, '--import', '--quit' -Wait -NoNewWindow;" ^
+  "  }" ^
   "  Write-Host 'Le jeu est deja a jour !' -ForegroundColor Green;" ^
   "}" ^
   "Write-Host 'Lancement de Valdoria 3D...' -ForegroundColor Yellow;" ^
