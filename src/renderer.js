@@ -423,7 +423,7 @@ window.Renderer = (function () {
       // Halo doré de sélection
       drawGroundCircle(ctx, reg.x, reg.y, reg.def.count === 1 ? 13 : 24, elev, null, '#f2c14e', 2.0);
 
-      // Chemin d'ordre
+      // Chemin d'ordre + marqueurs numérotés des waypoints en file (Shift + Clic)
       if (reg.path.length > 0) {
         const rp = project(reg.x, reg.y, elev);
         ctx.strokeStyle =
@@ -439,6 +439,26 @@ window.Renderer = (function () {
         }
         ctx.stroke();
         ctx.setLineDash([]);
+
+        const wps = reg.queuedWaypoints && reg.queuedWaypoints.length > 0
+          ? reg.queuedWaypoints
+          : [reg.path[reg.path.length - 1]];
+        wps.forEach((wp, idx) => {
+          const p = project(wp.x, wp.y, M.getElevationWorld(wp.x, wp.y));
+          ctx.fillStyle = '#180f08';
+          ctx.strokeStyle = '#facc15';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, wps.length > 1 ? 8 : 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          if (wps.length > 1) {
+            ctx.fillStyle = '#ffe699';
+            ctx.font = 'bold 9px MedievalSharp, Georgia, serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(String(idx + 1), p.x, p.y + 3);
+          }
+        });
       }
     }
 

@@ -431,6 +431,7 @@ window.GameEngine = (function () {
       stance,
       selected: false,
       path: [],
+      queuedWaypoints: [], // liste des étapes visuelles programmées (Shift+Clic : A, B, C...)
       targetRegimentId: null,
       targetBuildingId: null,
       rallyBuffTimer: 0,
@@ -719,18 +720,30 @@ window.GameEngine = (function () {
     return true;
   }
 
-  function issueMoveOrder(reg, wx, wy, silent = false) {
+  function issueMoveOrder(reg, wx, wy, silent = false, append = false) {
     if (!reg || !reg.alive) return;
     if (reg.garrisonId) ungarrisonRegiment(reg);
     reg.targetRegimentId = null;
     reg.targetBuildingId = null;
-    reg.path = window.GameMap.findPath(reg.x, reg.y, wx, wy);
+    if (!reg.queuedWaypoints) reg.queuedWaypoints = [];
+
+    if (append && reg.path.length > 0) {
+      // Ajoute le segment A* depuis la fin du chemin actuel jusqu'au nouveau point (Shift + Clic)
+      const tail = reg.path[reg.path.length - 1];
+      const nextSegment = window.GameMap.findPath(tail.x, tail.y, wx, wy);
+      reg.path = reg.path.concat(nextSegment);
+      reg.queuedWaypoints.push({ x: wx, y: wy });
+    } else {
+      reg.path = window.GameMap.findPath(reg.x, reg.y, wx, wy);
+      reg.queuedWaypoints = [{ x: wx, y: wy }];
+    }
+
     if (!silent && reg.team === 'ally') {
       state.effects.push({
         type: 'move_marker',
         x: wx,
         y: wy,
-        color: reg.stance === 'retreat' ? '#4ade80' : reg.stance === 'defend' ? '#60a5fa' : '#f87171',
+        color: append ? '#facc15' : reg.stance === 'retreat' ? '#4ade80' : reg.stance === 'defend' ? '#60a5fa' : '#f87171',
         timer: 0.65,
         maxTimer: 0.65,
       });
@@ -1685,6 +1698,13 @@ window.GameEngine = (function () {
         const dist = Math.hypot(dx, dy);
         if (dist < 4) {
           reg.path.shift();
+          if (reg.queuedWaypoints && reg.queuedWaypoints.length > 0) {
+            const firstWp = reg.queuedWaypoints[0];
+            if (Math.hypot(firstWp.x - reg.x, firstWp.y - reg.y) < 20) {
+              reg.queuedWaypoints.shift();
+            }
+          }
+          if (reg.path.length === 0) reg.queuedWaypoints = [];
         } else {
           const step = Math.min(dist, regSpeed * dt);
           reg.x += (dx / dist) * step;
@@ -1962,7 +1982,7 @@ window.GameEngine = (function () {
     switch (cmd.type) {
       case 'move': {
         const reg = state.regiments.find((r) => r.id === cmd.regId && r.alive && r.team === 'ally');
-        if (reg) issueMoveOrder(reg, cmd.x, cmd.y);
+        if (reg) issueMoveOrder(reg, cmd.x, cmd.y, false, !!cmd.append);
         break;
       }
       case 'target': {

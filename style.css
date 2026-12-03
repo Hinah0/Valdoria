@@ -742,3 +742,113 @@ button, input {
 .draft-name { font-size: 13.5px; font-weight: 800; color: var(--gold-bright); }
 .draft-desc { font-size: 11.5px; color: var(--text-muted); line-height: 1.35; min-height: 44px; }
 .draft-actions { display: flex; gap: 6px; justify-content: center; }
+
+/* === BLOC UNIFIÉ COMMANDANT EN BAS À DROITE === */
+.commander-dock {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: 445px;
+  max-width: calc(100vw - 260px);
+  z-index: 12;
+  padding: 10px 12px;
+  gap: 8px;
+  border: 2px solid var(--gold);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.85), inset 0 0 18px rgba(0, 0, 0, 0.72);
+}
+
+.dock-top {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.dock-header-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.passives-inline-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(140, 100, 50, 0.45);
+}
+
+.passives-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--gold);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.passives-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: 1;
+}
+
+.passive-chip-btn {
+  background: linear-gradient(180deg, #382616 0%, #1d1209 100%);
+  border: 1px solid var(--bronze);
+  border-radius: 5px;
+  padding: 4px 8px;
+  color: var(--text-main);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 224, 150, 0.2);
+}
+
+.passive-chip-btn:hover:not(:disabled) {
+  border-color: var(--gold);
+  background: linear-gradient(180deg, #4f351e 0%, #2a1a0d 100%);
+  color: var(--gold-bright);
+}
+
+.passive-chip-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.passive-chip-btn.unlocked { border-color: #4ade80; background: #142e1e; color: #bbf7d0; opacity: 1; }
+.passive-chip-btn.researching { border-color: var(--arcane); background: #291c42; color: #e9d8fd; opacity: 1; }
+
+/* Infobulle médiévale riche au survol */
+.hud-tooltip {
+  position: fixed;
+  z-index: 50;
+  max-width: 260px;
+  background: linear-gradient(180deg, #332315 0%, #1a1008 100%);
+  border: 2px solid var(--gold);
+  border-radius: 6px;
+  padding: 8px 11px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.88), inset 0 0 12px rgba(231, 188, 82, 0.12);
+  pointer-events: none;
+}
+
+.tip-title {
+  font-family: "Cinzel Decorative", "MedievalSharp", Georgia, serif;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  margin-bottom: 3px;
+}
+
+.tip-meta {
+  font-size: 10.5px;
+  color: #facc15;
+  margin-bottom: 4px;
+}
+
+.tip-desc {
+  font-size: 11.5px;
+  color: var(--text-main);
+  line-height: 1.35;
+}
+

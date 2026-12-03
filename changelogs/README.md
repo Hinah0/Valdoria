@@ -4,6 +4,7 @@ Retrouvez ici toutes les évolutions du jeu, classées de la plus récente à la
 
 | Version | Date | Résumé |
 | :--- | :--- | :--- |
+| **[v0.11.0](v0.11.0-hud-bas-droite-tooltips-et-queue-deplacements.md)** | 03/12/2026 | Suppression de la barre de régiments, bloc unifié Portrait + Passifs en bas à droite avec infobulles au survol, et file de déplacements programmés (`Shift + Clic droit` A → B → C) |
 | **[v0.10.0](v0.10.0-ui-medievale-immersive-camera-et-jauge-visee.md)** | 03/12/2026 | UI Médiévale immersive (bois veiné, rivets or, parchemin, Cinzel Decorative & MedievalSharp), rotation clic droit inversée et barre d'avancement de visée au-dessus de chaque régiment |
 | **[v0.9.0](v0.9.0-police-medievale-vision-visee-soigneur.md)** | 03/12/2026 | Police médiéval-fantastique (Cinzel & EB Garamond), ligne de vue obligatoire pour attaquer, temps de visée (~1s) sur les unités à distance pour le kiting, et Prêtre Guérisseur statique |
 | **[v0.8.0](v0.8.0-roguelike-infini-garnisons-hauteur.md)** | 03/12/2026 | Mode PvE Infini Roguelike (3 cartes + 1 Roll par carte façon Mechabellum/TFT), record de manches, portée en hauteur renforcée (+30%/niv) et garnisons à distance protégées |

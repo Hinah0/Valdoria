@@ -58,8 +58,7 @@
   const barCommander = document.getElementById('bar-commander');
   const barSteward = document.getElementById('bar-steward');
 
-  // Commandant (Fiche Portrait Warcraft / Broken Arrow)
-  const elRoster = document.getElementById('roster-list');
+  // Commandant (Bloc Unifié bas-droite : Portrait + Stats + Passifs + Postures)
   const elPortraitCanvas = document.getElementById('unit-portrait');
   const portraitCtx = elPortraitCanvas.getContext('2d');
   const elPortraitHpText = document.getElementById('portrait-hp-text');
@@ -67,9 +66,46 @@
   const elSelectionInfo = document.getElementById('selection-info');
   const elUnitStatsRow = document.getElementById('unit-stats-row');
   const elUnitPassivesList = document.getElementById('unit-passives-list');
-  const elCmdQueueInfo = document.getElementById('commander-queue-info');
   const btnPing = document.getElementById('btn-ping');
   const stanceButtons = Array.from(document.querySelectorAll('.stance-btn'));
+
+  // Infobulle médiévale personnalisée au survol
+  const elTooltip = document.getElementById('hud-tooltip');
+  const elTipTitle = document.getElementById('tip-title');
+  const elTipMeta = document.getElementById('tip-meta');
+  const elTipDesc = document.getElementById('tip-desc');
+
+  function bindTooltip(el, title, meta, desc) {
+    el.addEventListener('mouseenter', (ev) => {
+      elTipTitle.textContent = title || '';
+      elTipMeta.textContent = meta || '';
+      elTipMeta.classList.toggle('hidden', !meta);
+      elTipDesc.textContent = desc || '';
+      elTooltip.classList.remove('hidden');
+      positionTooltip(ev);
+    });
+    el.addEventListener('mousemove', positionTooltip);
+    el.addEventListener('mouseleave', () => elTooltip.classList.add('hidden'));
+  }
+
+  function positionTooltip(ev) {
+    const pad = 12;
+    const tw = elTooltip.offsetWidth || 240;
+    const th = elTooltip.offsetHeight || 80;
+    let x = ev.clientX - tw - pad;
+    let y = ev.clientY - th - pad;
+    if (x < 8) x = ev.clientX + pad;
+    if (y < 8) y = ev.clientY + pad;
+    elTooltip.style.left = `${x}px`;
+    elTooltip.style.top = `${y}px`;
+  }
+
+  // Lie les tooltips statiques (Postures & Ping)
+  for (const el of [...stanceButtons, btnPing]) {
+    if (el && el.dataset.tipTitle) {
+      bindTooltip(el, el.dataset.tipTitle, '', el.dataset.tipDesc || '');
+    }
+  }
 
   // Intendant
   const elTrainGrid = document.getElementById('train-grid');
@@ -146,6 +182,8 @@
     btnViewStw.classList.toggle('active', role === 'steward');
     barCommander.classList.toggle('hidden', role !== 'commander');
     barSteward.classList.toggle('hidden', role !== 'steward');
+    elTooltip.classList.add('hidden');
+    requestAnimationFrame(resize);
   }
 
   function isViewingBacklane() {
@@ -371,59 +409,14 @@
       elEndOverlay.classList.add('hidden');
     }
 
-    // --- HUD COMMANDANT ---
+    // --- HUD COMMANDANT (Bloc unifié en bas à droite : Portrait + Stats + Passifs en boutons avec Tooltips) ---
     if (state.activeViewRole === 'commander') {
-      const rosterSig = allies.map((r) => `${r.id}:${r.selected ? 1 : 0}:${r.stance}`).join('|');
-      if (force || rosterSig !== lastRosterSig) {
-        lastRosterSig = rosterSig;
-        elRoster.innerHTML = '';
-        for (const reg of allies) {
-          const stats = E.getRegimentStats(reg);
-          const pct = Math.round((stats.totalHp / stats.maxHp) * 100);
-          const stanceIcon = STANCES[reg.stance].icon;
-          const card = document.createElement('div');
-          card.dataset.regId = String(reg.id);
-          card.className = `roster-card${reg.selected ? ' selected' : ''}${reg.def.isFused ? ' fused' : ''}`;
-          card.innerHTML = `
-            <div class="roster-top">
-              <span class="roster-name">${reg.def.name}</span>
-              <span class="roster-stance">${stanceIcon}</span>
-            </div>
-            <div class="roster-count">${stats.aliveCount} / ${stats.maxCount} soldat${stats.maxCount > 1 ? 's' : ''}</div>
-            <div class="hp-track"><div class="hp-fill${pct < 35 ? ' low' : ''}" style="width:${pct}%"></div></div>
-          `;
-          card.addEventListener('click', (ev) => {
-            if (ev.shiftKey) {
-              reg.selected = !reg.selected;
-              refreshHUD(true);
-            } else {
-              selectRegimentOnly(reg, true);
-            }
-          });
-          elRoster.appendChild(card);
-        }
-      } else {
-        for (const reg of allies) {
-          const card = elRoster.querySelector(`[data-reg-id="${reg.id}"]`);
-          if (!card) continue;
-          const stats = E.getRegimentStats(reg);
-          const pct = Math.round((stats.totalHp / stats.maxHp) * 100);
-          const countEl = card.querySelector('.roster-count');
-          const fillEl = card.querySelector('.hp-fill');
-          if (countEl) countEl.textContent = `${stats.aliveCount} / ${stats.maxCount} soldat${stats.maxCount > 1 ? 's' : ''}`;
-          if (fillEl) {
-            fillEl.style.width = `${pct}%`;
-            fillEl.classList.toggle('low', pct < 35);
-          }
-        }
-      }
-
       const selected = getSelectedAllies();
       if (selected.length === 0) {
         drawUnitPortrait(null);
         elPortraitHpText.textContent = '—';
         elPortraitHpFill.style.width = '0%';
-        elSelectionInfo.innerHTML = 'Sélectionnez une unité (clic gauche, cadre ou liste) pour voir son skin, ses PV et ses passifs.';
+        elSelectionInfo.innerHTML = 'Cliquez sur un régiment pour afficher son portrait, ses PV et ses passifs.';
         elUnitStatsRow.innerHTML = '';
         stanceButtons.forEach((b) => {
           b.disabled = true;
@@ -438,7 +431,7 @@
         const effDmg = Math.round(lead.def.damage * (1 + state.upgrades.weapons * 0.15) * pMods.damageMult);
         const effArmor = Math.min(82, Math.round((lead.def.armor + state.upgrades.armor * 0.08 + pMods.armorBonus + STANCES[lead.stance].armorBonus) * 100));
         const effSpeed = Math.round(lead.def.speed * pMods.speedMult * STANCES[lead.stance].speedMult);
-        const effRange = Math.round(lead.def.range * pMods.rangeMult * (elev > 0 ? 1 + elev * 0.22 : 1));
+        const effRange = Math.round(E.getRegimentEffectiveRange(lead));
         const effVis = Math.round((lead.def.vision || 9) + pMods.visionBonus + elev * 3.5);
 
         drawUnitPortrait(lead);
@@ -447,9 +440,9 @@
         elPortraitHpFill.classList.toggle('low', pct < 35);
 
         if (selected.length === 1) {
-          elSelectionInfo.innerHTML = `<b>${lead.def.name}</b> (${st.aliveCount}/${st.maxCount} soldat${st.maxCount > 1 ? 's' : ''}) — ${lead.def.roleText}`;
+          elSelectionInfo.innerHTML = `<b>${lead.def.name}</b> (${st.aliveCount}/${st.maxCount})`;
         } else {
-          elSelectionInfo.innerHTML = `<b>${selected.length} régiments sélectionnés</b> (Chef : ${lead.def.name}) — Clic droit pour les déplacer.`;
+          elSelectionInfo.innerHTML = `<b>${selected.length} régiments</b> (${lead.def.name})`;
         }
 
         const moralVal = Math.round(lead.morale ?? 100);
@@ -472,7 +465,7 @@
         });
       }
 
-      // Panneau Passifs d'Unité (liés au type de l'unité sélectionnée)
+      // Boutons compacts des Passifs d'Unité intégrés dans le bloc Portrait + Tooltip au survol !
       const leadType = selected.length > 0 ? selected[0].typeId : '';
       const passivesList = leadType ? window.UnitDefs.UNIT_PASSIVES[leadType] || [] : [];
       const passSig =
@@ -489,43 +482,36 @@
         lastPassivesSig = passSig;
         elUnitPassivesList.innerHTML = '';
         if (passivesList.length === 0) {
-          elUnitPassivesList.innerHTML = '<div class="row-sub" style="padding:4px 2px;">Sélectionnez un régiment pour rechercher ses améliorations passives.</div>';
+          elUnitPassivesList.innerHTML = '<span class="row-sub">Aucun passif disponible</span>';
         } else {
           for (const p of passivesList) {
             const isUnlocked = !!state.unlockedPassives[p.id];
             const resItem = state.researchingPassives.find((r) => r.passiveId === p.id);
             const btn = document.createElement('button');
-            btn.className = `passive-btn${isUnlocked ? ' unlocked' : resItem ? ' researching' : ''}`;
+            btn.className = `passive-chip-btn${isUnlocked ? ' unlocked' : resItem ? ' researching' : ''}`;
             btn.disabled = isUnlocked || !!resItem || state.gold < p.cost;
-            btn.title = p.desc;
-            const tagText = isUnlocked
-              ? '✅ Actif'
+            const statusText = isUnlocked
+              ? '✅'
               : resItem
-                ? `⏳ ${Math.ceil(resItem.remaining)}s`
-                : `🪙 ${p.cost} • ⏱ ${p.researchTime}s`;
-            btn.innerHTML = `
-              <div>
-                <div class="row-main">${p.icon} ${p.name}</div>
-                <div class="row-sub">${p.desc}</div>
-              </div>
-              <span class="passive-tag">${tagText}</span>
-            `;
+                ? `⏳${Math.ceil(resItem.remaining)}s`
+                : `🪙${p.cost}`;
+            btn.innerHTML = `<span>${p.icon} ${p.name}</span><span>${statusText}</span>`;
+
+            const tipMeta = isUnlocked
+              ? '✅ Passif déjà actif'
+              : resItem
+                ? `⏳ Recherche en cours (${Math.ceil(resItem.remaining)}s restantes)`
+                : `Coût : ${p.cost} Or • Temps de recherche : ${p.researchTime}s`;
+            bindTooltip(btn, `${p.icon} ${p.name}`, tipMeta, p.desc);
+
             btn.addEventListener('click', () => {
+              elTooltip.classList.add('hidden');
               dispatchCommand({ type: 'researchPassive', passiveId: p.id });
               refreshHUD(true);
             });
             elUnitPassivesList.appendChild(btn);
           }
         }
-      }
-
-      if (state.trainingQueue.length > 0) {
-        const cur = state.trainingQueue[0];
-        elCmdQueueInfo.textContent = `Renfort en formation : ${TYPES[cur.typeId].name} (${Math.ceil(cur.remaining)}s) • File : ${state.trainingQueue.length}/4`;
-      } else {
-        elCmdQueueInfo.textContent = window.Network.isMultiplayer()
-          ? 'Aucun renfort en formation. Posez un Ping pour prévenir votre Intendant !'
-          : 'Aucun renfort en formation. (Touche Tab pour basculer sur l\'Intendant)';
       }
     }
 
@@ -871,59 +857,64 @@
     }
   });
 
-  function handleRightClickOrder(sx, sy) {
+  function handleRightClickOrder(sx, sy, appendQueue = false) {
     const world = window.Renderer.screenToWorld(canvas, sx, sy);
     if (window.GameEngine.state.activeViewRole === 'commander') {
       const selected = getSelectedAllies();
       if (selected.length === 0) return;
 
-      const clickedBld = window.GameMap.findBuildingAt(world.x, world.y);
-      if (clickedBld) {
-        if (clickedBld.garrisonable && clickedBld.team === 'ally') {
-          const garrisonable = selected.find((r) => r.def.canGarrison);
-          if (garrisonable) {
-            if (window.SoundFX) window.SoundFX.playOrder('defend');
-            dispatchCommand({ type: 'garrison', regId: garrisonable.id, buildingId: clickedBld.id });
+      if (!appendQueue) {
+        const clickedBld = window.GameMap.findBuildingAt(world.x, world.y);
+        if (clickedBld) {
+          if (clickedBld.garrisonable && clickedBld.team === 'ally') {
+            const garrisonable = selected.find((r) => r.def.canGarrison);
+            if (garrisonable) {
+              if (window.SoundFX) window.SoundFX.playOrder('defend');
+              dispatchCommand({ type: 'garrison', regId: garrisonable.id, buildingId: clickedBld.id });
+              refreshHUD(true);
+              return;
+            }
+          } else if (clickedBld.team === 'enemy') {
+            if (window.SoundFX) window.SoundFX.playOrder('attack');
+            for (const reg of selected) {
+              dispatchCommand({ type: 'attackBuilding', regId: reg.id, buildingId: clickedBld.id });
+            }
             refreshHUD(true);
             return;
           }
-        } else if (clickedBld.team === 'enemy') {
+        }
+
+        let clickedEnemy = null;
+        let bestDist = 30;
+        for (const reg of window.GameEngine.state.regiments) {
+          if (!reg.alive || reg.team !== 'enemy') continue;
+          const d = Math.hypot(reg.x - world.x, reg.y - world.y);
+          if (d < bestDist) { bestDist = d; clickedEnemy = reg; }
+        }
+
+        if (clickedEnemy) {
           if (window.SoundFX) window.SoundFX.playOrder('attack');
           for (const reg of selected) {
-            dispatchCommand({ type: 'attackBuilding', regId: reg.id, buildingId: clickedBld.id });
+            dispatchCommand({ type: 'target', regId: reg.id, targetId: clickedEnemy.id });
           }
           refreshHUD(true);
           return;
         }
       }
 
-      let clickedEnemy = null;
-      let bestDist = 30;
-      for (const reg of window.GameEngine.state.regiments) {
-        if (!reg.alive || reg.team !== 'enemy') continue;
-        const d = Math.hypot(reg.x - world.x, reg.y - world.y);
-        if (d < bestDist) { bestDist = d; clickedEnemy = reg; }
-      }
-
-      if (clickedEnemy) {
-        if (window.SoundFX) window.SoundFX.playOrder('attack');
-        for (const reg of selected) {
-          dispatchCommand({ type: 'target', regId: reg.id, targetId: clickedEnemy.id });
-        }
-      } else {
-        if (window.SoundFX) window.SoundFX.playOrder('move');
-        const count = selected.length;
-        selected.forEach((reg, idx) => {
-          const angle = (idx / Math.max(1, count)) * Math.PI * 2;
-          const spread = count === 1 ? 0 : 20;
-          dispatchCommand({
-            type: 'move',
-            regId: reg.id,
-            x: world.x + Math.cos(angle) * spread,
-            y: world.y + Math.sin(angle) * spread,
-          });
+      if (window.SoundFX) window.SoundFX.playOrder('move');
+      const count = selected.length;
+      selected.forEach((reg, idx) => {
+        const angle = (idx / Math.max(1, count)) * Math.PI * 2;
+        const spread = count === 1 ? 0 : 20;
+        dispatchCommand({
+          type: 'move',
+          regId: reg.id,
+          x: world.x + Math.cos(angle) * spread,
+          y: world.y + Math.sin(angle) * spread,
+          append: appendQueue,
         });
-      }
+      });
       refreshHUD(true);
     } else {
       dispatchCommand({ type: 'setRally', x: world.x, y: world.y });
@@ -951,7 +942,7 @@
     if (rightDrag) {
       const dx = sx - rightDrag.lastX;
       const dy = sy - rightDrag.lastY;
-      if (Math.hypot(sx - rightDrag.startX, sy - rightDrag.startY) > 6) {
+      if (Math.hypot(sx - rightDrag.startX, sy - rightDrag.startY) > 9) {
         rightDrag.moved = true;
       }
       if (rightDrag.moved) {
@@ -993,7 +984,7 @@
       const sy = e.clientY - rect.top;
       rightDrag = null;
       if (!wasDrag) {
-        handleRightClickOrder(sx, sy);
+        handleRightClickOrder(sx, sy, e.shiftKey);
       }
       return;
     }

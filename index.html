@@ -88,10 +88,11 @@
       <aside id="controls-hint">
         <div class="hint-title">Commandes</div>
         <div><b>Clic gauche / Cadre</b> : Sélectionner</div>
-        <div><b>Clic droit court</b> : Déplacer / Attaquer</div>
+        <div><b>Clic droit</b> : Déplacer / Attaquer</div>
+        <div><b>Shift + Clic droit</b> : File de trajets (A → B → C)</div>
         <div><b>Clic droit glissé</b> : Tourner &amp; incliner 3D</div>
         <div><b>1 / 2 / 3</b> : Attaque / Défense / Repli</div>
-        <div><b>ZQSD / Molette / C</b> : Caméra &amp; Reset angle</div>
+        <div><b>ZQSD / Molette / C</b> : Caméra &amp; Reset</div>
       </aside>
 
       <!-- Écran d'accueil / Lobby Coop en ligne -->
@@ -155,59 +156,57 @@
           <button id="btn-end-restart" class="hud-btn accent big">Rejouer la mission</button>
         </div>
       </div>
-    </main>
 
-    <!-- BARRE INFÉRIEURE : VUE COMMANDANT (Style Warcraft / Broken Arrow) -->
-    <footer id="bar-commander" class="bottom-bar commander-grid">
-      <section class="panel">
-        <div class="panel-title">⚔️ Vos Régiments &amp; Héros</div>
-        <div id="roster-list" class="roster-list"></div>
-      </section>
-
-      <!-- Fiche Portrait & Stats en temps réel + Postures -->
-      <section class="panel inspector-panel">
-        <div class="inspector-top">
+      <!-- BLOC UNIFIÉ COMMANDANT EN BAS À DROITE (Portrait + Stats + Passifs avec Tooltips + Postures) -->
+      <aside id="bar-commander" class="commander-dock panel">
+        <div class="dock-top">
           <div class="portrait-frame">
             <canvas id="unit-portrait" width="56" height="56"></canvas>
             <div id="portrait-hp-text" class="portrait-hp-text">—</div>
             <div class="hp-track"><div id="portrait-hp-fill" class="hp-fill" style="width:0%"></div></div>
           </div>
+
           <div class="inspector-details">
-            <div id="selection-info" class="selection-info">
-              Sélectionnez une unité pour voir son skin, ses PV et ses passifs.
+            <div class="dock-header-line">
+              <div id="selection-info" class="selection-info">
+                Cliquez sur un régiment pour voir son portrait et ses passifs.
+              </div>
+              <button id="btn-ping" class="mini-btn" data-tip-title="📍 Ping Tactique" data-tip-desc="Pose un signal visible par votre Intendant sur la carte (ou Alt + Clic gauche).">📍 Ping</button>
             </div>
             <div id="unit-stats-row" class="unit-stats-row"></div>
+            <div class="passives-inline-wrap">
+              <span class="passives-label">Passifs :</span>
+              <div id="unit-passives-list" class="passives-btn-row"></div>
+            </div>
           </div>
         </div>
+
         <div class="stance-row">
-          <button id="stance-attack" class="stance-btn attack" data-stance="attack" title="Chasse et engage l'ennemi (+15% dégâts) [Touche 1]">
+          <button id="stance-attack" class="stance-btn attack" data-stance="attack" data-tip-title="⚔️ Posture Attaque [1]" data-tip-desc="Chasse et engage l'ennemi agressivement (+15% Dégâts).">
             <span class="stance-icon">⚔️</span>
             <span class="stance-name">Attaque</span>
             <span class="stance-key">1</span>
           </button>
-          <button id="stance-defend" class="stance-btn defend" data-stance="defend" title="Tient la ligne, formation serrée (+35% armure) [Touche 2]">
+          <button id="stance-defend" class="stance-btn defend" data-stance="defend" data-tip-title="🛡️ Posture Défense [2]" data-tip-desc="Resserre la formation et tient la ligne (+35% Armure).">
             <span class="stance-icon">🛡️</span>
             <span class="stance-name">Défense</span>
             <span class="stance-key">2</span>
           </button>
-          <button id="stance-retreat" class="stance-btn retreat" data-stance="retreat" title="Rompt le combat et se replie vite (+28% vitesse) [Touche 3]">
+          <button id="stance-retreat" class="stance-btn retreat" data-stance="retreat" data-tip-title="🏃 Posture Repli [3]" data-tip-desc="Rompt immédiatement le combat (+28% Vitesse pour décrocher).">
             <span class="stance-icon">🏃</span>
             <span class="stance-name">Repli</span>
             <span class="stance-key">3</span>
           </button>
         </div>
-      </section>
+      </aside>
 
-      <!-- Passifs de l'unité sélectionnée & Liaison Intendant -->
-      <section class="panel">
-        <div class="panel-header-row">
-          <span class="panel-title">🔬 Passifs d'Unité</span>
-          <button id="btn-ping" class="mini-btn" title="Poser un Ping tactique (Alt+Clic)">📍 Ping</button>
-        </div>
-        <div id="unit-passives-list" class="compact-list"></div>
-        <div id="commander-queue-info" class="mini-status" style="margin-top:auto;">Aucun renfort en formation.</div>
-      </section>
-    </footer>
+      <!-- Infobulle médiévale au survol -->
+      <div id="hud-tooltip" class="hud-tooltip hidden">
+        <div id="tip-title" class="tip-title"></div>
+        <div id="tip-meta" class="tip-meta"></div>
+        <div id="tip-desc" class="tip-desc"></div>
+      </div>
+    </main>
 
     <!-- BARRE INFÉRIEURE : VUE INTENDANT (Carte Domaine Backlane + Soutiens Front) -->
     <footer id="bar-steward" class="bottom-bar steward-grid hidden">
