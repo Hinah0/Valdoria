@@ -350,6 +350,36 @@ window.Renderer = (function () {
           }
           const hPx = elev * ELEV_PX;
           drawPrism3D(ctx, wx, wy, T, T, 0, hPx, topCol, elev > 0 ? '#786d61' : '#4a7a34', elev > 0 ? '#4e463e' : '#355924', 'rgba(0,0,0,0.08)');
+
+          // Hautes herbes ondulantes & fleurs sauvages sur les prairies visibles
+          if (g === 'grass' && f === 2) {
+            const rnd = M.seededRandom(x + 31, y + 17);
+            if (rnd > 0.58) {
+              const p = project(wx + 8, wy + 8, elev);
+              const sway = Math.sin(state.time * 2.4 + x * 0.7 + y * 0.5) * 1.4 * camera.zoom;
+              const z = camera.zoom;
+              // Touffe de 3 brins de hautes herbes
+              ctx.strokeStyle = elev > 0 ? '#5ea642' : '#3a7a26';
+              ctx.lineWidth = Math.max(1, 1.1 * z);
+              ctx.beginPath();
+              ctx.moveTo(p.x - 3 * z, p.y + 1 * z);
+              ctx.lineTo(p.x - 4 * z + sway, p.y - 5 * z);
+              ctx.moveTo(p.x, p.y + 1.5 * z);
+              ctx.lineTo(p.x + sway * 1.2, p.y - 6.5 * z);
+              ctx.moveTo(p.x + 3 * z, p.y + 1 * z);
+              ctx.lineTo(p.x + 4 * z + sway, p.y - 4.5 * z);
+              ctx.stroke();
+
+              // Fleurs sauvages sur une partie des touffes
+              if (rnd > 0.80) {
+                const fCol = rnd > 0.93 ? '#c084fc' : rnd > 0.87 ? '#fef08a' : '#f8fafc';
+                ctx.fillStyle = fCol;
+                const fs = Math.max(1.8, 2.1 * z);
+                ctx.fillRect(p.x - 3 * z + sway, p.y - 5.5 * z, fs, fs);
+                ctx.fillRect(p.x + 2.5 * z + sway, p.y - 4.5 * z, fs, fs);
+              }
+            }
+          }
         }
 
         // Voile exploré (brouillard niveau 1)
@@ -855,6 +885,29 @@ window.Renderer = (function () {
         else if (g === 'gold_vein') col = '#eab308';
         const isEdge = x === B.WIDTH - 1 || y === B.HEIGHT - 1;
         drawPrism3D(ctx, x * T, y * T, T, T, 0, isEdge ? 8 : 0, col, '#4b3b2c', '#33281d', buildTypeId && B.buildable[y][x] ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.08)');
+
+        // Hautes herbes & fleurs dans le Domaine Backlane
+        if (g === 'grass') {
+          const rnd = B.seededRandom(x + 19, y + 13);
+          if (rnd > 0.62) {
+            const p = project(x * T + 8, y * T + 8, 0);
+            const sway = Math.sin(state.time * 2.2 + x * 0.8 + y * 0.6) * 1.2 * camera.zoom;
+            const z = camera.zoom;
+            ctx.strokeStyle = '#3a7a26';
+            ctx.lineWidth = Math.max(1, 1.0 * z);
+            ctx.beginPath();
+            ctx.moveTo(p.x - 2.5 * z, p.y + 1 * z);
+            ctx.lineTo(p.x - 3 * z + sway, p.y - 4.5 * z);
+            ctx.moveTo(p.x + 2 * z, p.y + 1 * z);
+            ctx.lineTo(p.x + 2.5 * z + sway, p.y - 5 * z);
+            ctx.stroke();
+            if (rnd > 0.82) {
+              ctx.fillStyle = rnd > 0.92 ? '#f472b6' : rnd > 0.87 ? '#fde047' : '#ffffff';
+              const fs = Math.max(1.8, 2 * z);
+              ctx.fillRect(p.x - 2.5 * z + sway, p.y - 5 * z, fs, fs);
+            }
+          }
+        }
       }
     }
 
