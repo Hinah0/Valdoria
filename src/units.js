@@ -182,7 +182,7 @@ window.UnitDefs = (function () {
     },
     healer: {
       id: 'healer',
-      name: 'Prêtre Guérisseur',
+      name: 'Sanctuaire de Soin',
       sprite: 'healer',
       team: 'ally',
       count: 1,
@@ -191,10 +191,10 @@ window.UnitDefs = (function () {
       isStaticHealer: true,
       cost: 95,
       trainTime: 6.0,
-      hp: 220,
+      hp: 260,
       damage: 0,
-      armor: 0.12,
-      speed: 10, // Très lent à repositionner : unité statique à bien placer !
+      armor: 0.2,
+      speed: 0, // 100 % statique en combat (positionnable pendant le déploiement !)
       range: 0,
       vision: 9.5,
       aggroRange: 0,
@@ -202,10 +202,10 @@ window.UnitDefs = (function () {
       projectile: null,
       splash: 0,
       tags: ['support'],
-      healAuraRadius: 64,
-      healPerSec: 7.5, // Régénération douce en zone (uniquement quand immobile !)
+      healAuraRadius: 82,
+      healPerSec: 8,
       moralePerSec: 6,
-      roleText: 'Statique — Une fois posé immobile, régénère lentement (+7,5 PV/s) les alliés en zone',
+      roleText: 'Sanctuaire statique — Régénère lentement (+8 PV/s) tous les alliés dans sa zone',
     },
     mage: {
       id: 'mage',
@@ -731,33 +731,34 @@ window.UnitDefs = (function () {
     },
   };
 
+  // Soutiens directs sur le front : plus de jauge, uniquement un temps de recharge de 2 min 30 (150s) !
   const SUPPORTS = {
     arrow_volley: {
       id: 'arrow_volley',
       name: 'Volée de Flèches',
       icon: '🏹',
-      supplyCost: 35,
-      cooldown: 12,
-      radius: 44,
-      desc: 'Pluie de flèches sur une zone ennemie',
+      supplyCost: 0,
+      cooldown: 150,
+      radius: 46,
+      desc: 'Pluie de flèches sur une zone ennemie (Recharge : 2m30)',
     },
     dragon_breath: {
       id: 'dragon_breath',
       name: 'Souffle de Dragon',
       icon: '🐉',
-      supplyCost: 65,
-      cooldown: 22,
-      radius: 52,
-      desc: 'Un dragon survole la zone et embrase le champ de bataille',
+      supplyCost: 0,
+      cooldown: 150,
+      radius: 54,
+      desc: 'Un dragon survole la zone et embrase le champ de bataille (Recharge : 2m30)',
     },
     rally_horn: {
       id: 'rally_horn',
       name: 'Cor de Ralliement',
       icon: '🎺',
-      supplyCost: 40,
-      cooldown: 16,
-      radius: 56,
-      desc: 'Soigne les alliés dans la zone et booste leurs dégâts (+25%)',
+      supplyCost: 0,
+      cooldown: 150,
+      radius: 60,
+      desc: 'Soigne les alliés dans la zone et booste leurs dégâts (+25%) (Recharge : 2m30)',
     },
   };
 

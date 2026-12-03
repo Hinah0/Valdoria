@@ -595,7 +595,16 @@ window.Renderer = (function () {
 
     for (const e of state.effects) {
       const ratio = e.timer / e.maxTimer;
-      if (e.type === 'splash' || e.type === 'fusion_burst' || e.type === 'rally_wave' || e.type === 'move_marker') {
+      if (e.type === 'heal_plus') {
+        const ip = project(e.x, e.y, M.getElevationWorld(e.x, e.y));
+        const lift = (1 - ratio) * 18;
+        ctx.globalAlpha = ratio;
+        ctx.fillStyle = '#4ade80';
+        ctx.font = 'bold 12px MedievalSharp, Georgia, serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('+', ip.x, ip.y - 12 - lift);
+        ctx.globalAlpha = 1;
+      } else if (e.type === 'splash' || e.type === 'fusion_burst' || e.type === 'rally_wave' || e.type === 'move_marker') {
         const rad = (e.radius || 16) * (1.15 - ratio * 0.45);
         ctx.globalAlpha = ratio;
         drawGroundCircle(ctx, e.x, e.y, rad, M.getElevationWorld(e.x, e.y), null, e.color || '#67e8f9', 2);

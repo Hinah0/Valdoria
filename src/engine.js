@@ -722,6 +722,11 @@ window.GameEngine = (function () {
 
   function issueMoveOrder(reg, wx, wy, silent = false, append = false) {
     if (!reg || !reg.alive) return;
+    // Le Sanctuaire de Soin est 100% statique une fois le combat lancé (déplaçable uniquement en Déploiement !)
+    if (reg.def.isStaticHealer && state.phase !== 'deployment') {
+      if (!silent) showBanner('⛪ Le Sanctuaire est statique en combat (repositionnable en Déploiement).', 2.0);
+      return;
+    }
     if (reg.garrisonId) ungarrisonRegiment(reg);
     reg.targetRegimentId = null;
     reg.targetBuildingId = null;
@@ -931,7 +936,7 @@ window.GameEngine = (function () {
   function canUseSupport(supportId) {
     const def = SUPPORTS[supportId];
     if (!def) return false;
-    return state.supply >= def.supplyCost && (state.supportCooldowns[supportId] || 0) <= 0;
+    return (state.supportCooldowns[supportId] || 0) <= 0;
   }
 
   function triggerSupport(supportId, wx, wy) {
@@ -1274,7 +1279,7 @@ window.GameEngine = (function () {
       // Les alliés peuvent se placer librement (1.6x vitesse) sans combat !
       for (const reg of state.regiments) {
         if (!reg.alive || reg.team !== 'ally' || reg.garrisonId) continue;
-        const speed = reg.def.speed * 1.6;
+        const speed = Math.max(24, reg.def.speed) * 1.6; // Permet de positionner aussi le Sanctuaire statique en Déploiement !
         if (reg.path.length > 0) {
           const wp = reg.path[0];
           const dx = wp.x - reg.x;
@@ -1318,12 +1323,13 @@ window.GameEngine = (function () {
 
     state.time += dt;
 
-    // 1. Économie (avec Cap d'Or par manche !) & Cooldowns (Intendant)
+    // 1. Économie (avec Cap d'Or par manche !) & Cooldowns des sorts (2m30, accélérés par l'Autel Arcanique)
     addGoldWithCap(getGoldIncomePerSec() * dt);
-    state.supply = Math.min(state.maxSupply, state.supply + getSupplyIncomePerSec() * dt);
+    const altarHeld = state.capturePoints.some((cp) => cp.id === 'arcane_altar' && cp.owner === 'ally');
+    const cdSpeed = altarHeld ? 1.3 : 1.0;
     for (const k of Object.keys(state.supportCooldowns)) {
       if (state.supportCooldowns[k] > 0) {
-        state.supportCooldowns[k] = Math.max(0, state.supportCooldowns[k] - dt);
+        state.supportCooldowns[k] = Math.max(0, state.supportCooldowns[k] - dt * cdSpeed);
       }
     }
 
@@ -1568,25 +1574,38 @@ window.GameEngine = (function () {
       // Furtivité en forêt
       reg.isStealthed = !!(reg.def.canStealth && !reg.garrisonId && window.GameMap.isNearForest(reg.x, reg.y));
 
-      // Aura de soin + moral : Chariot de Ravitaillement (toujours actif) OU Prêtre Guérisseur (UNIQUEMENT quand statique !)
+      // Aura de soin + moral : Sanctuaire de Soin (100% statique, vérifie chaque soldat individuellement !) & Chariot
       if ((reg.def.isLogistics || reg.def.isStaticHealer) && reg.def.healAuraRadius) {
-        const isStationary = reg.path.length === 0;
-        reg.healerActive = reg.def.isStaticHealer ? isStationary : true;
-        if (reg.healerActive) {
-          const pHealMods = reg.team === 'ally' ? getUnitPassiveMods(reg.typeId) : { regenPerSec: 0, splashMult: 1 };
-          const effRad = reg.def.healAuraRadius * (pHealMods.splashMult || 1);
-          const effHeal = reg.def.healPerSec + (pHealMods.regenPerSec || 0);
-          const hr2 = effRad * effRad;
-          for (const ally of state.regiments) {
-            if (!ally.alive || ally.team !== reg.team || ally.id === reg.id) continue;
-            if ((ally.x - reg.x) ** 2 + (ally.y - reg.y) ** 2 <= hr2) {
-              ally.morale = Math.min(100, (ally.morale ?? 100) + reg.def.moralePerSec * dt);
-              for (const s of ally.soldiers) {
-                if (s.alive && s.hp < s.maxHp) {
-                  s.hp = Math.min(s.maxHp, s.hp + effHeal * dt);
-                }
+        reg.healerActive = true;
+        const pHealMods = reg.team === 'ally' ? getUnitPassiveMods(reg.typeId) : { regenPerSec: 0, splashMult: 1 };
+        const effRad = reg.def.healAuraRadius * (pHealMods.splashMult || 1);
+        const effHeal = reg.def.healPerSec + (pHealMods.regenPerSec || 0);
+        const hr2 = effRad * effRad;
+        for (const ally of state.regiments) {
+          if (!ally.alive || ally.team !== reg.team || ally.id === reg.id) continue;
+          let healedAny = false;
+          for (const s of ally.soldiers) {
+            if (!s.alive) continue;
+            const d2 = (s.x - reg.x) ** 2 + (s.y - reg.y) ** 2;
+            if (d2 <= hr2) {
+              if (s.hp < s.maxHp) {
+                s.hp = Math.min(s.maxHp, s.hp + effHeal * dt);
+                healedAny = true;
               }
             }
+          }
+          if (healedAny || (ally.x - reg.x) ** 2 + (ally.y - reg.y) ** 2 <= hr2) {
+            ally.morale = Math.min(100, (ally.morale ?? 100) + reg.def.moralePerSec * dt);
+          }
+          if (healedAny && Math.random() < dt * 2.5) {
+            state.effects.push({
+              type: 'heal_plus',
+              x: ally.x + (Math.random() - 0.5) * 16,
+              y: ally.y + (Math.random() - 0.5) * 10,
+              color: '#4ade80',
+              timer: 0.75,
+              maxTimer: 0.75,
+            });
           }
         }
       }

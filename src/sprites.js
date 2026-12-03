@@ -707,23 +707,23 @@ window.Sprites = (function () {
       o: P.outline, C: '#fef3c7', g: '#22c55e', W: P.woodBase, S: '#475569',
     });
 
-    // Prêtre Guérisseur (Unité statique de régénération douce en zone)
+    // Sanctuaire de Soin (Autel de pierre blanche & cristal émeraude statique)
     const healerGrid = [
       '.....oooo.....',
-      '....oWWWWo....',
-      '....oWffWo....',
+      '....oGGGGoo...',
+      '...oGggggGo...',
+      '....oGGGGoo...',
       '.....oooo.....',
-      '...ooWWWWoo.oG',
-      '..oWWgWWgWWoGG',
-      '..oWWWWWWWWoWo',
-      '..oWWgWWgWWoWo',
-      '...oWWWWWWo.Wo',
-      '...oW....Wo.Wo',
-      '...oo....oo.o.',
-      '..............',
+      '...ooSSSSoo...',
+      '..oSSWWWWSSo..',
+      '..oSWgWWgWSo..',
+      '..oSSWWWWSSo..',
+      '.ooSSSSSSSSoo.',
+      '.oSSSSSSSSSSo.',
+      '..oooooooooo..',
     ];
     cache.units.healer = fromGrid(healerGrid, {
-      o: P.outline, W: '#f8fafc', f: '#f5cfa0', g: P.allyGold, G: '#4ade80',
+      o: P.outline, G: '#22c55e', g: '#bbf7d0', S: '#94a3b8', W: '#f8fafc',
     });
 
     // BOSS MANCHE 3 : Seigneur de Guerre Orque (24x24 massif, couronne & hache)

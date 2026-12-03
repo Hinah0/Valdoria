@@ -7,12 +7,9 @@
   const elRoundBadge = document.getElementById('round-badge');
   const elRolesBanner = document.getElementById('roles-banner');
   const elGold = document.getElementById('stat-gold');
+  const elGoldRate = document.getElementById('stat-gold-rate');
   const elGoldCap = document.getElementById('stat-gold-cap');
   const elUnitCap = document.getElementById('stat-unit-cap');
-  const elSupply = document.getElementById('stat-supply');
-  const elAllies = document.getElementById('stat-allies');
-  const elEnemies = document.getElementById('stat-enemies');
-  const elEnemyReserves = document.getElementById('stat-enemy-reserves');
   const elBanner = document.getElementById('banner');
   const elDeployBar = document.getElementById('deploy-bar');
   const elDeployTimerText = document.getElementById('deploy-timer-text');
@@ -22,6 +19,8 @@
   const btnViewCmd = document.getElementById('view-commander');
   const btnViewStw = document.getElementById('view-steward');
   const btnSound = document.getElementById('btn-sound');
+  const btnSettings = document.getElementById('btn-settings');
+  const elSettingsDropdown = document.getElementById('settings-dropdown');
   const btnLobby = document.getElementById('btn-lobby');
   const btnPause = document.getElementById('btn-pause');
   const btnSave = document.getElementById('btn-save');
@@ -292,25 +291,17 @@
         : `PvP Manche ${state.round} / ${state.maxRounds}`;
     const myTag = window.Network.isMultiplayer() ? ` (Vous = J${window.Network.net.localPlayerNum})` : '';
     elRolesBanner.textContent = `J${state.commanderPlayer} : Commandant • J${state.stewardPlayer} : Intendant${myTag}`;
-    elGold.textContent = `${Math.floor(state.gold)} (+${E.getGoldIncomePerSec()}/s)`;
+    elGold.textContent = `${Math.floor(state.gold)}`;
+    elGoldRate.textContent = `+${E.getGoldIncomePerSec()} / s`;
     const effGoldCap = E.getEffectiveGoldCap();
     const capped = state.roundGoldEarned >= effGoldCap;
-    elGoldCap.textContent = capped
-      ? `MAX (${effGoldCap})`
-      : `${Math.floor(state.roundGoldEarned)}/${effGoldCap}`;
+    elGoldCap.textContent = capped ? `MAX (${effGoldCap})` : `${Math.floor(state.roundGoldEarned)}/${effGoldCap}`;
     elGoldCap.classList.toggle('capped', capped);
 
     const effUnitCap = E.getEffectiveUnitCap();
     const unitCapped = state.roundUnitsCreated >= effUnitCap;
-    elUnitCap.textContent = unitCapped
-      ? `MAX (${effUnitCap})`
-      : `${state.roundUnitsCreated}/${effUnitCap}`;
+    elUnitCap.textContent = `${state.roundUnitsCreated} / ${effUnitCap}`;
     elUnitCap.classList.toggle('capped', unitCapped);
-
-    elSupply.textContent = `${Math.floor(state.supply)}/${state.maxSupply}`;
-    elAllies.textContent = `${allySoldiers} (${allies.length})`;
-    elEnemies.textContent = hiddenCount > 0 ? `${visEnemySoldiers} repérés (+?)` : `${visEnemySoldiers} (${visibleEnemies.length})`;
-    elEnemyReserves.textContent = `${state.enemyReserveQueue.length}`;
 
     const isClient = window.Network.net.mode === 'client';
     btnSave.disabled = isClient;
@@ -628,7 +619,6 @@
       }
 
       const supSig =
-        `${Math.floor(state.supply / 5)}:` +
         `${cursorTool?.mode || ''}:` +
         Object.keys(SUPPORTS)
           .map((k) => Math.ceil(state.supportCooldowns[k] || 0))
@@ -640,6 +630,9 @@
           const cd = Math.ceil(state.supportCooldowns[sup.id] || 0);
           const ready = E.canUseSupport(sup.id);
           const isTargeting = cursorTool?.mode === sup.id;
+          const mins = Math.floor(cd / 60);
+          const secs = String(cd % 60).padStart(2, '0');
+          const cdLabel = cd > 0 ? `${mins}:${secs}` : 'PRÊT';
           const btn = document.createElement('button');
           btn.className = `support-btn${isTargeting ? ' active-target' : ''}`;
           btn.disabled = !ready;
@@ -649,7 +642,7 @@
               <div class="row-main">${sup.icon} ${sup.name}</div>
               <div class="row-sub">${isTargeting ? 'Cliquez sur la carte pour déclencher !' : sup.desc}</div>
             </div>
-            <span class="support-pill">${cd > 0 ? cd + 's' : '⚡ ' + sup.supplyCost}</span>
+            <span class="support-pill">${cdLabel}</span>
           `;
           btn.addEventListener('click', () => {
             setCursorTool(sup.id, sup.radius);
@@ -740,7 +733,19 @@
     refreshHUD(true);
   });
 
+  btnSettings.addEventListener('click', (e) => {
+    e.stopPropagation();
+    elSettingsDropdown.classList.toggle('hidden');
+  });
+
+  window.addEventListener('click', (e) => {
+    if (!elSettingsDropdown.classList.contains('hidden') && !elSettingsDropdown.contains(e.target) && e.target !== btnSettings) {
+      elSettingsDropdown.classList.add('hidden');
+    }
+  });
+
   btnLobby.addEventListener('click', () => {
+    elSettingsDropdown.classList.add('hidden');
     lobbyOpen = !lobbyOpen;
     elLobbyOverlay.classList.toggle('hidden', !lobbyOpen);
   });
@@ -1115,16 +1120,19 @@
   });
 
   btnPause.addEventListener('click', () => {
+    elSettingsDropdown.classList.add('hidden');
     dispatchCommand({ type: 'togglePause' });
     refreshHUD(true);
   });
 
   btnSave.addEventListener('click', () => {
+    elSettingsDropdown.classList.add('hidden');
     window.GameEngine.saveGame(false);
     refreshHUD(true);
   });
 
   btnLoad.addEventListener('click', () => {
+    elSettingsDropdown.classList.add('hidden');
     if (window.GameEngine.loadGame()) {
       if (window.Network.net.mode === 'host') {
         window.Network.sendSnapshot(window.GameEngine.getNetworkSnapshot());
@@ -1148,7 +1156,10 @@
     refreshHUD(true);
   }
 
-  btnReset.addEventListener('click', restart);
+  btnReset.addEventListener('click', () => {
+    elSettingsDropdown.classList.add('hidden');
+    restart();
+  });
   btnEndRestart.addEventListener('click', restart);
 
   // --- INIT & BOUCLE ---

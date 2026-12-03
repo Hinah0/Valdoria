@@ -13,61 +13,52 @@
 </head>
 <body>
   <div id="game-shell">
-    <!-- Barre supérieure -->
-    <header id="top-bar">
+    <!-- Barre supérieure épurée (Pierre apparente, Ferronnerie, Blocs verticaux incrustés & Écrou Paramètres) -->
+    <header id="top-bar" class="stone-frame">
       <div class="brand">
         <span class="brand-crest">⚔️</span>
         <div>
-          <div class="brand-title">VALDORIA <span id="round-badge" class="round-badge">Manche 1 / 3</span></div>
+          <div class="brand-title">VALDORIA <span id="round-badge" class="round-badge">Manche 1 ∞</span></div>
           <div id="roles-banner" class="brand-sub">J1 : Commandant • J2 : Intendant</div>
         </div>
       </div>
 
-      <!-- Bascule de vue pour tester les 2 rôles en solo (Touche Tab) -->
+      <!-- Bascule Commandant / Intendant conservée -->
       <div class="role-switcher" title="Basculer entre le rôle Commandant et le rôle Intendant (Touche Tab)">
         <button id="view-commander" class="role-tab active">⚔️ Commandant</button>
         <button id="view-steward" class="role-tab">🏰 Intendant</button>
       </div>
 
-      <div class="mission-status">
-        <div class="stat-pill" title="Or disponible (+ revenu par seconde)">
-          <span class="stat-label">🪙 Or</span>
-          <span id="stat-gold" class="stat-value gold">180</span>
+      <!-- Petits blocs verticaux incrustés (Or + génération/s, Unités/Max) -->
+      <div class="inlaid-stats">
+        <div id="gold-inlaid-box" class="inlaid-block" title="Or en temps réel et génération par seconde">
+          <div class="inlaid-main gold">🪙 <span id="stat-gold">160</span></div>
+          <div class="inlaid-sub"><span id="stat-gold-rate">+6,0 / s</span> • <span id="stat-gold-cap">0/350</span></div>
         </div>
-        <div class="stat-pill" title="Plafond maximum d'Or gagnable pendant cette manche">
-          <span class="stat-label">Cap Or</span>
-          <span id="stat-gold-cap" class="stat-value gold">0/350</span>
-        </div>
-        <div class="stat-pill" title="Plafond maximum de régiments créables dans le Domaine pendant cette manche">
-          <span class="stat-label">👥 Unités</span>
-          <span id="stat-unit-cap" class="stat-value ally">0/3</span>
-        </div>
-        <div class="stat-pill" title="Ravitaillement / Arcanes pour les soutiens en direct">
-          <span class="stat-label">⚡ Soutien</span>
-          <span id="stat-supply" class="stat-value arcane">65/100</span>
-        </div>
-        <div class="stat-pill">
-          <span class="stat-label">Alliés</span>
-          <span id="stat-allies" class="stat-value ally">0</span>
-        </div>
-        <div class="stat-pill">
-          <span class="stat-label">Ennemis</span>
-          <span id="stat-enemies" class="stat-value enemy">0</span>
-        </div>
-        <div class="stat-pill" title="Renforts ennemis restant à générer avant la fin de cette manche">
-          <span class="stat-label">📯 Rés. Enn.</span>
-          <span id="stat-enemy-reserves" class="stat-value enemy">0</span>
+        <div class="inlaid-block" title="Régiments créés / Maximum autorisé sur cette manche">
+          <div class="inlaid-main ally">👥 <span id="stat-unit-cap">0 / 3</span></div>
+          <div class="inlaid-sub">Unités / Max</div>
         </div>
       </div>
 
+      <!-- Droite : Son + Bouton Paramètres (Écrou médiéval ouvrant le menu déroulant) -->
       <div class="top-controls">
         <span id="net-pill" class="net-pill solo" title="État de la connexion">💻 Solo</span>
-        <button id="btn-sound" class="hud-btn" title="Activer / Couper le son">🔊</button>
-        <button id="btn-lobby" class="hud-btn" title="Ouvrir le Lobby Coop / Multijoueur">🌐 Multi</button>
-        <button id="btn-pause" class="hud-btn" title="Pause (Espace)">⏸ Pause</button>
-        <button id="btn-save" class="hud-btn" title="Sauvegarder la partie">💾 Sauver</button>
-        <button id="btn-load" class="hud-btn" title="Charger la dernière sauvegarde">📂 Charger</button>
-        <button id="btn-reset" class="hud-btn" title="Recommencer la mission">↻ Reset</button>
+        <button id="btn-sound" class="hud-btn icon-only" title="Activer / Couper le son">🔊</button>
+        <div class="settings-wrap">
+          <button id="btn-settings" class="hud-btn gear-btn" title="Paramètres & Options">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+              <path d="M19.43 12.98c.04-.32.07-.64.07-.98s-.03-.66-.07-.98l2.11-1.65c.19-.15.24-.42.12-.64l-2-3.46c-.12-.22-.39-.3-.61-.22l-2.49 1c-.52-.4-1.08-.73-1.69-.98l-.38-2.65C14.46 2.18 14.25 2 14 2h-4c-.25 0-.46.18-.49.42l-.38 2.65c-.61.25-1.17.59-1.69.98l-2.49-1c-.23-.09-.49 0-.61.22l-2 3.46c-.13.22-.07.49.12.64l2.11 1.65c-.04.32-.07.65-.07.98s.03.66.07.98l-2.11 1.65c-.19.15-.24.42-.12.64l2 3.46c.12.22.39.3.61.22l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.03.24.24.42.49.42h4c.25 0 .46-.18.49-.42l.38-2.65c.61-.25 1.17-.59 1.69-.98l2.49 1c.23.09.49 0 .61-.22l2-3.46c.12-.22.07-.49-.12-.64l-2.11-1.65zM12 15.5c-1.93 0-3.5-1.57-3.5-3.5s1.57-3.5 3.5-3.5 3.5 1.57 3.5 3.5-1.57 3.5-3.5 3.5z"/>
+            </svg>
+          </button>
+          <div id="settings-dropdown" class="settings-dropdown stone-frame hidden">
+            <button id="btn-lobby" class="menu-item">🌐 Solo / Multijoueur</button>
+            <button id="btn-pause" class="menu-item">⏸ Pause / Reprendre</button>
+            <button id="btn-save" class="menu-item">💾 Sauvegarder</button>
+            <button id="btn-load" class="menu-item">📂 Charger</button>
+            <button id="btn-reset" class="menu-item danger">↻ Recommencer</button>
+          </div>
+        </div>
       </div>
     </header>
 
