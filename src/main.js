@@ -228,7 +228,12 @@
     const dh = Math.round(sprite.height * scale);
     const dx = Math.round((56 - dw) / 2);
     const dy = Math.round((56 - dh) / 2);
-    portraitCtx.drawImage(sprite, dx, dy, dw, dh);
+    const drewSheet = window.Sprites.drawAnimatedUnit
+      ? window.Sprites.drawAnimatedUnit(portraitCtx, reg.def.sprite, 'idle', window.GameEngine.state.time || 0, dx, dy, dw, dh)
+      : false;
+    if (!drewSheet) {
+      portraitCtx.drawImage(sprite, dx, dy, dw, dh);
+    }
     if (reg.team === 'ally' && window.Sprites.drawUpgradeOverlays) {
       window.Sprites.drawUpgradeOverlays(portraitCtx, reg.typeId, window.GameEngine.state.unlockedPassives, dx, dy, dw, dh);
     }

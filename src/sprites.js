@@ -845,11 +845,64 @@ window.Sprites = (function () {
     }
   }
 
+  // --- SPRITE SHEETS EXTERNES (Tiny RPG Character Asset Pack + Fantasy UI) ---
+  const sheets = {};
+  const SHEET_DEFS = {
+    soldier_idle: { src: 'assets/characters/soldier_idle.png', frames: 6 },
+    soldier_walk: { src: 'assets/characters/soldier_walk.png', frames: 8 },
+    soldier_attack: { src: 'assets/characters/soldier_attack.png', frames: 6 },
+    soldier_bow: { src: 'assets/characters/soldier_bow.png', frames: 9 },
+    orc_idle: { src: 'assets/characters/orc_idle.png', frames: 6 },
+    orc_walk: { src: 'assets/characters/orc_walk.png', frames: 8 },
+    orc_attack: { src: 'assets/characters/orc_attack.png', frames: 6 },
+    arrow: { src: 'assets/characters/arrow.png', frames: 1 },
+    dragon_hp_bar: { src: 'assets/ui/dragon_hp_bar.png', frames: 8 },
+  };
+
+  function loadExternalSheets() {
+    for (const [key, def] of Object.entries(SHEET_DEFS)) {
+      const img = new Image();
+      img.onload = () => {
+        sheets[key] = { img, frames: def.frames, ready: true };
+      };
+      img.src = def.src;
+    }
+  }
+
+  // Dessine une unité animée depuis les sprite sheets PNG (Soldat & Orc) si disponible.
+  // Retourne true si dessiné, false pour retomber sur le sprite pixel-art procédural.
+  function drawAnimatedUnit(ctx, spriteKey, animState, animTime, leftX, topY, dw, dh) {
+    let sheetKey = null;
+    if (spriteKey === 'infantry' || spriteKey === 'pikeman' || spriteKey === 'royal_guard' || spriteKey === 'steel_phalanx') {
+      sheetKey = animState === 'attack' ? 'soldier_attack' : animState === 'walk' ? 'soldier_walk' : 'soldier_idle';
+    } else if (spriteKey === 'archer' || spriteKey === 'fire_archer') {
+      sheetKey = animState === 'attack' ? 'soldier_bow' : animState === 'walk' ? 'soldier_walk' : 'soldier_idle';
+    } else if (spriteKey === 'goblin' || spriteKey === 'orc' || spriteKey === 'boss_warlord') {
+      sheetKey = animState === 'attack' ? 'orc_attack' : animState === 'walk' ? 'orc_walk' : 'orc_idle';
+    }
+    if (!sheetKey) return false;
+    const sh = sheets[sheetKey];
+    if (!sh || !sh.ready) return false;
+
+    const fps = animState === 'attack' ? 11 : animState === 'walk' ? 9 : 6;
+    const frameIdx = Math.floor(Math.max(0, animTime) * fps) % sh.frames;
+    const sx = frameIdx * 100 + 30;
+    const sy = 28;
+    const sw = 40;
+    const shh = 40;
+    // Agrandit légèrement la boîte pour compenser les marges autour du personnage dans le 40x40
+    const padX = dw * 0.42;
+    const padY = dh * 0.42;
+    ctx.drawImage(sh.img, sx, sy, sw, shh, leftX - padX, topY - padY, dw + padX * 2, dh + padY * 2);
+    return true;
+  }
+
   function init() {
     buildTiles();
     buildBuildings();
     buildUnits();
+    loadExternalSheets();
   }
 
-  return { init, cache, TILE, drawUpgradeOverlays };
+  return { init, cache, sheets, TILE, drawUpgradeOverlays, drawAnimatedUnit };
 })();

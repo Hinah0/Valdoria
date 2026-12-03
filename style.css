@@ -166,8 +166,10 @@ button, input {
   position: absolute;
   top: 44px;
   right: 0;
-  width: 210px;
-  border-radius: 6px;
+  width: 215px;
+  border: 9px solid transparent !important;
+  border-image: url("assets/ui/frame_wood_gold.png") 14 / 9px / 0 stretch !important;
+  image-rendering: pixelated;
   padding: 8px;
   display: flex;
   flex-direction: column;
@@ -212,15 +214,14 @@ button, input {
 }
 
 .brand-crest {
-  font-size: 20px;
-  background: radial-gradient(circle at 35% 30%, #8f1d1d 0%, #3d0c0c 100%);
-  border: 2px solid var(--gold);
-  border-radius: 6px 6px 14px 14px;
+  font-size: 16px;
+  background: url("assets/ui/gem_gold.png") center / contain no-repeat;
+  image-rendering: pixelated;
   width: 38px;
   height: 38px;
   display: grid;
   place-items: center;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7), inset 0 0 8px rgba(255, 215, 110, 0.4);
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.85));
 }
 
 .brand-title {
@@ -391,23 +392,23 @@ button, input {
   cursor: crosshair;
 }
 
-/* Ruban / Bannière parchemin */
+/* Ruban / Bannière parchemin en bois sculpté (Fantasy UI) */
 .banner {
   position: absolute;
   top: 16px;
   left: 50%;
   transform: translateX(-50%);
-  background: linear-gradient(180deg, rgba(64, 42, 22, 0.96) 0%, rgba(28, 18, 10, 0.96) 100%);
-  border: 2px solid var(--gold);
-  outline: 1px solid #3a2511;
-  border-radius: 4px;
-  padding: 8px 22px;
+  background: rgba(34, 21, 11, 0.94);
+  border: 8px solid transparent;
+  border-image: url("assets/ui/wood_plaque_md.png") 8 10 fill / 8px / 0 stretch;
+  image-rendering: pixelated;
+  padding: 6px 24px;
   font-size: 13px;
   font-weight: 700;
-  color: var(--gold-bright);
-  text-shadow: 0 2px 4px #000;
+  color: #fff6d6;
+  text-shadow: 0 2px 3px #000, 0 0 4px #1a0d05;
   pointer-events: none;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.78), inset 0 0 14px rgba(231, 188, 82, 0.16);
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.85));
   z-index: 10;
   white-space: nowrap;
 }
@@ -417,18 +418,19 @@ button, input {
   top: 12px;
   left: 50%;
   transform: translateX(-50%);
-  background: linear-gradient(180deg, rgba(72, 46, 22, 0.97) 0%, rgba(30, 19, 10, 0.97) 100%);
-  border: 2px solid var(--gold);
-  border-radius: 5px;
-  padding: 8px 18px;
+  background: rgba(34, 21, 11, 0.96);
+  border: 8px solid transparent;
+  border-image: url("assets/ui/wood_plaque_md.png") 8 10 fill / 8px / 0 stretch;
+  image-rendering: pixelated;
+  padding: 6px 20px;
   display: flex;
   align-items: center;
   gap: 14px;
   z-index: 15;
-  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.82), inset 0 0 12px rgba(231, 188, 82, 0.2);
+  filter: drop-shadow(0 8px 22px rgba(0, 0, 0, 0.88));
   font-size: 13px;
   font-weight: 700;
-  color: var(--gold-bright);
+  color: #fff6d6;
   text-shadow: 0 2px 3px #000;
   white-space: nowrap;
 }
@@ -477,12 +479,13 @@ button, input {
   background:
     radial-gradient(circle at 50% 0%, rgba(231, 188, 82, 0.12) 0%, transparent 65%),
     linear-gradient(180deg, #352517 0%, #1e140c 100%);
-  border: 3px double var(--gold);
-  border-radius: 8px;
-  padding: 24px 32px;
+  border: 12px solid transparent !important;
+  border-image: url("assets/ui/frame_wood_gold.png") 14 / 12px / 0 stretch !important;
+  image-rendering: pixelated;
+  padding: 20px 28px;
   text-align: center;
   max-width: 500px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85), inset 0 0 24px rgba(0, 0, 0, 0.65);
+  filter: drop-shadow(0 20px 44px rgba(0, 0, 0, 0.92));
 }
 
 .end-card h2 {
@@ -796,20 +799,21 @@ button, input {
 .lobby-status { background: #140d07; border: 1px solid var(--iron-border); border-radius: 5px; padding: 8px 10px; font-size: 12.5px; color: #f5e6c4; margin-bottom: 14px; }
 .lobby-footer { display: flex; justify-content: center; }
 
-/* Fiche Portrait Royal style Warcraft / Broken Arrow */
+/* Fiche Portrait Royal avec cadre bois & ferrures or (Fantasy UI) */
 .inspector-top { display: flex; gap: 10px; align-items: stretch; margin-bottom: 6px; }
 .portrait-frame {
-  width: 82px;
-  background: radial-gradient(circle at 50% 30%, #631b1b 0%, #24120c 70%, #120906 100%);
-  border: 3px double var(--gold);
-  box-shadow: 0 0 12px rgba(231, 188, 82, 0.35), inset 0 0 12px rgba(0, 0, 0, 0.8);
-  border-radius: 6px;
-  padding: 4px;
+  width: 88px;
+  background: radial-gradient(circle at 50% 35%, #4a1e16 0%, #24120c 72%, #120906 100%);
+  border: 10px solid transparent;
+  border-image: url("assets/ui/frame_wood_gold.png") 14 / 10px / 0 stretch;
+  image-rendering: pixelated;
+  padding: 3px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
   flex-shrink: 0;
+  filter: drop-shadow(0 3px 10px rgba(0, 0, 0, 0.85));
 }
 
 #unit-portrait { width: 56px; height: 56px; image-rendering: pixelated; image-rendering: crisp-edges; }
@@ -857,16 +861,17 @@ button, input {
 
 .draft-slot {
   background: radial-gradient(circle at 50% 0%, rgba(231, 188, 82, 0.14) 0%, transparent 65%), linear-gradient(180deg, #332417 0%, #1a1109 100%);
-  border: 2px solid var(--bronze);
-  border-radius: 7px;
-  padding: 11px;
+  border: 10px solid transparent;
+  border-image: url("assets/ui/frame_wood_gold.png") 14 / 10px / 0 stretch;
+  image-rendering: pixelated;
+  padding: 10px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 8px;
   text-align: center;
-  box-shadow: inset 0 0 14px rgba(0, 0, 0, 0.65), 0 4px 12px rgba(0, 0, 0, 0.6);
-  transition: transform 0.12s ease, border-color 0.12s ease;
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.75));
+  transition: transform 0.12s ease, filter 0.12s ease;
 }
 .draft-slot:hover:not(.locked) { transform: translateY(-3px); border-color: var(--gold); }
 .draft-slot.picked { border-color: #4ade80; background: linear-gradient(180deg, #1b3824 0%, #102115 100%); box-shadow: 0 0 16px rgba(74, 222, 128, 0.4); }
@@ -882,13 +887,15 @@ button, input {
   position: absolute;
   right: 12px;
   bottom: 12px;
-  width: 445px;
+  width: 458px;
   max-width: calc(100vw - 260px);
   z-index: 12;
   padding: 10px 12px;
   gap: 8px;
-  border: 2px solid var(--gold);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.85), inset 0 0 18px rgba(0, 0, 0, 0.72);
+  border: 11px solid transparent !important;
+  border-image: url("assets/ui/frame_wood_gold.png") 14 / 11px / 0 stretch !important;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.9));
 }
 
 .commander-dock.enemy-inspect {
@@ -972,16 +979,17 @@ button, input {
 .passive-chip-btn.unlocked { border-color: #4ade80; background: #142e1e; color: #bbf7d0; opacity: 1; }
 .passive-chip-btn.researching { border-color: var(--arcane); background: #291c42; color: #e9d8fd; opacity: 1; }
 
-/* Infobulle médiévale riche au survol */
+/* Infobulle médiévale riche au survol (Cadre Fantasy UI) */
 .hud-tooltip {
   position: fixed;
   z-index: 50;
-  max-width: 260px;
+  max-width: 265px;
   background: linear-gradient(180deg, #332315 0%, #1a1008 100%);
-  border: 2px solid var(--gold);
-  border-radius: 6px;
-  padding: 8px 11px;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.88), inset 0 0 12px rgba(231, 188, 82, 0.12);
+  border: 9px solid transparent;
+  border-image: url("assets/ui/frame_wood_gold.png") 14 / 9px / 0 stretch;
+  image-rendering: pixelated;
+  padding: 7px 10px;
+  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.9));
   pointer-events: none;
 }
 

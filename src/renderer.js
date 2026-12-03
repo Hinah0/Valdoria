@@ -608,7 +608,16 @@ window.Renderer = (function () {
         if (reg.isStealthed) ctx.globalAlpha = 0.55;
         ctx.translate(Math.round(p.x), Math.round(p.y - dh * 0.42 + bob));
         if (s.facing < 0) ctx.scale(-1, 1);
-        ctx.drawImage(sprite, -Math.round(dw / 2), -Math.round(dh / 2), dw, dh);
+        const isAttacking = (s.windup > 0) || (s.cooldown > Math.max(0.15, reg.def.cooldown - 0.35));
+        const isMoving = reg.path && reg.path.length > 0;
+        const animState = isAttacking ? 'attack' : isMoving ? 'walk' : 'idle';
+        const animTime = state.time + (s.walkPhase || 0) * 0.12;
+        const drewSheet = window.Sprites.drawAnimatedUnit
+          ? window.Sprites.drawAnimatedUnit(ctx, reg.def.sprite, animState, animTime, -Math.round(dw / 2), -Math.round(dh / 2), dw, dh)
+          : false;
+        if (!drewSheet) {
+          ctx.drawImage(sprite, -Math.round(dw / 2), -Math.round(dh / 2), dw, dh);
+        }
         if (reg.team === 'ally' && window.Sprites.drawUpgradeOverlays) {
           window.Sprites.drawUpgradeOverlays(ctx, reg.typeId, state.unlockedPassives, -Math.round(dw / 2), -Math.round(dh / 2), dw, dh);
         }
@@ -655,8 +664,19 @@ window.Renderer = (function () {
         ctx.arc(px, py, 4 * z, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        ctx.fillStyle = p.type === 'fire_arrow' ? '#ff9f1c' : '#f8fafc';
-        ctx.fillRect(px - 2, py - 1, 5, 2);
+        const arrowSh = window.Sprites.sheets && window.Sprites.sheets.arrow;
+        if (arrowSh && arrowSh.ready) {
+          const ang = Math.atan2((p.ty || p.y) - p.y, (p.tx || p.x) - p.x);
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(ang);
+          const aw = 14 * z;
+          ctx.drawImage(arrowSh.img, -aw / 2, -aw / 2, aw, aw);
+          ctx.restore();
+        } else {
+          ctx.fillStyle = p.type === 'fire_arrow' ? '#ff9f1c' : '#f8fafc';
+          ctx.fillRect(px - 2, py - 1, 5, 2);
+        }
       }
     }
 
@@ -720,10 +740,19 @@ window.Renderer = (function () {
       const bx = Math.round(rp.x - barW / 2);
       const by = Math.round(rp.y - (reg.garrisonId ? 40 : reg.def.isBoss ? 48 : 28) * z);
 
-      ctx.fillStyle = 'rgba(18, 14, 10, 0.9)';
-      ctx.fillRect(bx - 1, by - 1, barW + 2, 6);
-      ctx.fillStyle = reg.team === 'ally' ? (reg.def.isFused ? '#a78bfa' : '#4ade80') : '#f87171';
-      ctx.fillRect(bx, by, Math.max(1, Math.round(barW * hpRatio)), 4);
+      const dragonBar = reg.def.isBoss && window.Sprites.sheets && window.Sprites.sheets.dragon_hp_bar;
+      if (dragonBar && dragonBar.ready) {
+        // Barre de vie Dragon médiévale (8 niveaux de PV) pour les Boss !
+        const frameIdx = Math.min(7, Math.max(0, Math.round((1 - hpRatio) * 7)));
+        const dwBar = 92;
+        const dhBar = 26;
+        ctx.drawImage(dragonBar.img, frameIdx * 112, 0, 112, 32, Math.round(rp.x - dwBar / 2), by - 14, dwBar, dhBar);
+      } else {
+        ctx.fillStyle = 'rgba(18, 14, 10, 0.9)';
+        ctx.fillRect(bx - 1, by - 1, barW + 2, 6);
+        ctx.fillStyle = reg.team === 'ally' ? (reg.def.isFused ? '#a78bfa' : '#4ade80') : '#f87171';
+        ctx.fillRect(bx, by, Math.max(1, Math.round(barW * hpRatio)), 4);
+      }
 
       // Barre claire d'avancement de visée / lancement d'attaque au-dessus du régiment (unités à distance)
       if (reg.def.windup > 0) {
