@@ -4,6 +4,7 @@ Retrouvez ici toutes les évolutions du jeu, classées de la plus récente à la
 
 | Version | Date | Résumé |
 | :--- | :--- | :--- |
+| **[v0.23.2](v0.23.2-correctif-lanceur-windows.md)** | 03/12/2026 | Correctif de compatibilité Windows PowerShell 5.1 dans `Valdoria_Launcher.bat` (extraction du zip Godot) |
 | **[v0.23.1](v0.23.1-lanceur-auto-update.md)** | 03/12/2026 | Ajout du lanceur **Auto-Update** (`Valdoria_Launcher.bat`) : 1 seul fichier à envoyer une seule fois à un ami pour qu'il télécharge et lance toujours automatiquement la dernière version de Valdoria 3D |
 | **[v0.23.0](v0.23.0-godot-animations-effets-sorts-multijoueur.md)** | 03/12/2026 | **Valdoria 3D (Godot 4)** : armes & boucliers 3D KayKit, animations squelettiques, particules GPU 3D, audio natif, prévisualisation des sorts + **Dragon 3D** + **Tempête de Givre**, et **Multijoueur Coop natif ENet** |
 | **[v0.22.0](v0.22.0-valdoria-3d-godot-4.md)** | 03/12/2026 | **Valdoria 3D natif sous Godot 4** : vraie 3D fluide (modèles `.glb` KayKit, collines 3D, vraies ombres/lumières, caméra RTS 360° façon Broken Arrow/Mechabellum, toutes les mécaniques tactiques + lanceur `Jouer_Valdoria_3D.bat`) |

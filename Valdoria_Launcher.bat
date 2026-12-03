@@ -20,7 +20,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "  $gZip = Join-Path $root 'godot.zip';" ^
   "  Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip' -OutFile $gZip;" ^
   "  Add-Type -AssemblyName System.IO.Compression.FileSystem;" ^
-  "  [System.IO.Compression.ZipFile]::ExtractToDirectory($gZip, $godotDir, $true);" ^
+  "  if (Test-Path $godotDir) { Remove-Item $godotDir -Recurse -Force }" ^
+  "  [System.IO.Compression.ZipFile]::ExtractToDirectory($gZip, $godotDir);" ^
   "  Remove-Item $gZip -Force;" ^
   "  $godotExe = Get-ChildItem -Path $godotDir -Filter 'Godot_*win64.exe' | Where-Object { $_.Name -notlike '*console*' } | Select-Object -First 1;" ^
   "}" ^
