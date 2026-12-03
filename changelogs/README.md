@@ -4,6 +4,7 @@ Retrouvez ici toutes les évolutions du jeu, classées de la plus récente à la
 
 | Version | Date | Résumé |
 | :--- | :--- | :--- |
+| **[v0.21.0](v0.21.0-production-aoe-forets-incendie-rempart-et-soin.md)** | 03/12/2026 | Recrutement manuel + Pause façon Age of Empires, forêts traversables donnant furtivité, passif Mage **Incendie Forestier**, bonus **Rempart/Cohésion** entre unités du même type, auto-attaque à portée, nouvelle eau propre et correctif du soin à bas PV |
 | **[v0.20.0](v0.20.0-refonte-visuelle-complete-6-packs-pixel-art.md)** | 03/12/2026 | Grande refonte visuelle pixel art : 8 bâtiments du Domaine (*Tiny Swords*), Autel/Portail & Terres Sombres (*Ancient Ruins*), rivière (*Mystic Woods*), VFX animés feu/magie/soin (*16×16*) et icônes médiévales (*Shikashi*) |
 | **[v0.19.0](v0.19.0-pixel-champions-unites-animees.md)** | 03/12/2026 | Remplacement des unités alliées par les **8 personnages animés du pack Pixel Champions v3** (Oratio, Ley, Wyvera, Glenys, Prime, Linail, Hex, Ouzo + variantes d'élite pour les fusions) |
 | **[v0.18.0](v0.18.0-kaykit-adventurers-et-alignement-3d-ponts-buttes.md)** | 03/12/2026 | Intégration des 7 personnages 3D **KayKit Adventurers** sur toutes les unités alliées (Front, Domaine & Portraits) et correction de l'alignement 3D exact des ponts en pierre et des flancs de buttes à 360° |

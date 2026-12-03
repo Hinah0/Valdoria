@@ -277,9 +277,15 @@ window.GameMap = (function () {
         const isBorder = y <= 1 || y >= HEIGHT - 2 || x <= 1 || x >= WIDTH - 2;
         const inGrove = groves.some(([x1, y1, x2, y2]) => x >= x1 && x <= x2 && y >= y1 && y <= y2);
 
-        if (isBorder || (inGrove && seededRandom(x, y) > 0.34)) {
-          props.push({ type: 'tree', tx: x, ty: y });
+        if (isBorder) {
+          props.push({ type: 'tree', tx: x, ty: y, border: true });
           walkable[y][x] = false;
+          blocksVision[y][x] = true;
+          isTreeGrid[y][x] = true;
+        } else if (inGrove && seededRandom(x, y) > 0.34) {
+          // Forêts traversables : elles cachent la vision et donnent la furtivité !
+          props.push({ type: 'tree', tx: x, ty: y, border: false });
+          walkable[y][x] = true;
           blocksVision[y][x] = true;
           isTreeGrid[y][x] = true;
         } else if (seededRandom(x + 23, y + 11) > 0.985 && x > 4 && x < WIDTH - 4) {
@@ -374,6 +380,25 @@ window.GameMap = (function () {
       }
     }
     return false;
+  }
+
+  // Brûle et détruit les arbres d'une zone de forêt (passif Mage : Incendie Forestier)
+  function burnForestAt(wx, wy, radius = 38) {
+    let burned = 0;
+    const r2 = radius * radius;
+    for (let i = props.length - 1; i >= 0; i--) {
+      const pr = props[i];
+      if (pr.type !== 'tree' || pr.border) continue;
+      const px = pr.tx * TILE + 8;
+      const py = pr.ty * TILE + 8;
+      if ((px - wx) ** 2 + (py - wy) ** 2 <= r2) {
+        isTreeGrid[pr.ty][pr.tx] = false;
+        blocksVision[pr.ty][pr.tx] = false;
+        props.splice(i, 1);
+        burned++;
+      }
+    }
+    return burned;
   }
 
   function findGarrisonBuildingAt(wx, wy) {
@@ -625,6 +650,7 @@ window.GameMap = (function () {
     getElevationWorld,
     canStepBetween,
     isNearForest,
+    burnForestAt,
     findGarrisonBuildingAt,
     findBuildingAt,
     resetBuildingsHp,

@@ -275,11 +275,39 @@ window.GameEngine = (function () {
       level: 1,
       progress: 0,
       interval: def.interval || 0,
+      paused: !!def.produces, // Façon Age of Empires : ne lance PAS automatiquement le recrutement !
     });
     if (window.SoundFX) window.SoundFX.playResearchStart();
     const veinBonus = def.goldPerSec && window.Backlane.isOnGoldVein(tx, ty, def.w, def.h) ? ' (Filon +50% !)' : '';
-    showBanner(`🏗️ ${def.name} construit${veinBonus} !`, 2.2);
+    const prodHint = def.produces ? ' — Cliquez dessus pour lancer le recrutement ▶' : '';
+    showBanner(`🏗️ ${def.name} construit${veinBonus}${prodHint}`, 2.6);
     return true;
+  }
+
+  function toggleBuildingPause(buildingId) {
+    const b = state.backlaneBuildings.find((x) => x.id === buildingId);
+    if (!b) return false;
+    const def = window.Backlane && window.Backlane.BUILDING_DEFS[b.typeId];
+    if (!def || !def.produces) return false;
+    b.paused = !b.paused;
+    showBanner(`${b.paused ? '⏸ Production en pause' : '▶ Recrutement lancé'} : ${def.icon} ${def.name}`, 1.8);
+    return true;
+  }
+
+  function toggleAllProduction(pauseState) {
+    const BDEFS = window.Backlane ? window.Backlane.BUILDING_DEFS : {};
+    let changed = 0;
+    for (const b of state.backlaneBuildings) {
+      const def = BDEFS[b.typeId];
+      if (def && def.produces) {
+        b.paused = !!pauseState;
+        changed++;
+      }
+    }
+    if (changed > 0) {
+      showBanner(pauseState ? '⏸ Tous les recrutements mis en pause' : '▶ Tous les recrutements relancés', 2.0);
+    }
+    return changed > 0;
   }
 
   function upgradeBacklaneBuilding(buildingId) {
@@ -1102,7 +1130,8 @@ window.GameEngine = (function () {
     const passiveArmor = targetReg.team === 'ally' ? getUnitPassiveMods(targetReg.typeId).armorBonus : 0;
     const relicArmor = targetReg.team === 'ally' ? getRelicTotals().allArmor : 0;
     const garrisonArmor = targetReg.garrisonId ? 0.45 : 0;
-    const totalArmor = Math.min(0.85, targetReg.def.armor + stance.armorBonus + forgeArmor + passiveArmor + relicArmor + garrisonArmor);
+    const cohesionArmor = targetReg.cohesionBonus && (targetReg.typeId === 'infantry' || targetReg.typeId === 'pikeman' || targetReg.typeId === 'royal_guard' || targetReg.typeId === 'steel_phalanx') ? 0.15 : 0;
+    const totalArmor = Math.min(0.85, targetReg.def.armor + stance.armorBonus + forgeArmor + passiveArmor + relicArmor + garrisonArmor + cohesionArmor);
 
     let mult = 1.0;
     // Vulnérabilité des bâtiments au feu et au siège !
@@ -1391,7 +1420,7 @@ window.GameEngine = (function () {
 
       for (const b of state.backlaneBuildings) {
         const def = BDEFS[b.typeId];
-        if (!def || !def.produces || !def.interval) continue;
+        if (!def || !def.produces || !def.interval || b.paused) continue;
         // Respecte le Cap d'Unités créées par manche (incluant bonus Avant-Poste Central) !
         if (state.roundUnitsCreated >= getEffectiveUnitCap()) continue;
         const speedMult = ((b.level || 1) > 1 ? 1.3 : 1.0) * (1 + getRelicTotals().prodSpeed);
@@ -1594,18 +1623,29 @@ window.GameEngine = (function () {
         reg.stance = 'defend';
       }
 
-      // Furtivité en forêt (désactivée pendant 3,5s après un tir pour permettre la riposte !)
+      // Bonus de Cohésion (Rempart / Volée / Charge) si une autre unité du même type est proche (<= 72px)
+      reg.cohesionBonus = false;
+      for (const other of state.regiments) {
+        if (other.id === reg.id || !other.alive || other.team !== reg.team || other.typeId !== reg.typeId) continue;
+        if ((other.x - reg.x) ** 2 + (other.y - reg.y) ** 2 <= 72 * 72) {
+          reg.cohesionBonus = true;
+          break;
+        }
+      }
+
+      // Furtivité en forêt pour TOUTE unité (sauf Boss/Siège) : désactivée 3,5s après un tir pour la riposte !
       if (reg.stealthRevealTimer > 0) {
         reg.stealthRevealTimer = Math.max(0, reg.stealthRevealTimer - dt);
       }
+      const isSiegeOrBoss = !!(reg.def.isBoss || (reg.def.tags && reg.def.tags.includes('siege')));
       reg.isStealthed = !!(
-        reg.def.canStealth &&
+        !isSiegeOrBoss &&
         !reg.garrisonId &&
         (reg.stealthRevealTimer || 0) <= 0 &&
         window.GameMap.isNearForest(reg.x, reg.y)
       );
 
-      // Aura de soin + moral : Sanctuaire de Soin (100% statique, vérifie chaque soldat individuellement !) & Chariot
+      // Aura de soin + moral : Sanctuaire de Soin & Chariot (ranime aussi les soldats tombés des régiments très blessés !)
       if ((reg.def.isLogistics || reg.def.isStaticHealer) && reg.def.healAuraRadius) {
         reg.healerActive = true;
         const pHealMods = reg.team === 'ally' ? getUnitPassiveMods(reg.typeId) : { regenPerSec: 0, splashMult: 1 };
@@ -1614,18 +1654,36 @@ window.GameEngine = (function () {
         const hr2 = effRad * effRad;
         for (const ally of state.regiments) {
           if (!ally.alive || ally.team !== reg.team || ally.id === reg.id) continue;
+          const regInRange = (ally.x - reg.x) ** 2 + (ally.y - reg.y) ** 2 <= hr2;
           let healedAny = false;
+          let firstDead = null;
           for (const s of ally.soldiers) {
-            if (!s.alive) continue;
+            if (!s.alive) {
+              if (!firstDead) firstDead = s;
+              continue;
+            }
             const d2 = (s.x - reg.x) ** 2 + (s.y - reg.y) ** 2;
-            if (d2 <= hr2) {
+            if (d2 <= hr2 || regInRange) {
               if (s.hp < s.maxHp) {
                 s.hp = Math.min(s.maxHp, s.hp + effHeal * dt);
                 healedAny = true;
               }
             }
           }
-          if (healedAny || (ally.x - reg.x) ** 2 + (ally.y - reg.y) ** 2 <= hr2) {
+          // Si le régiment a perdu des soldats (PV bas) et est dans la zone de soin, on accumule du soin pour les ranimer !
+          if (firstDead && regInRange) {
+            ally.revivePool = (ally.revivePool || 0) + effHeal * dt * 1.45;
+            healedAny = true;
+            const reviveThreshold = firstDead.maxHp * 0.45;
+            if (ally.revivePool >= reviveThreshold) {
+              ally.revivePool -= reviveThreshold;
+              firstDead.alive = true;
+              firstDead.hp = Math.max(10, Math.round(reviveThreshold));
+              firstDead.x = ally.x + (Math.random() - 0.5) * 14;
+              firstDead.y = ally.y + (Math.random() - 0.5) * 14;
+            }
+          }
+          if (healedAny || regInRange) {
             ally.morale = Math.min(100, (ally.morale ?? 100) + reg.def.moralePerSec * dt);
           }
           if (healedAny && Math.random() < dt * 2.5) {
@@ -1880,7 +1938,7 @@ window.GameEngine = (function () {
           relicDmgMult = getRoundConfig(state.round).enemyDmgMult;
         }
 
-        // En garnison, seules les unités à distance peuvent tirer depuis les fenêtres !
+        // Auto-attaque dès qu'un ennemi est à portée (même en déplacement ou en Défense, sauf Repli) !
         const canFireHere = !reg.garrisonId || !!reg.def.projectile;
         const canAttackNow =
           targetInfo &&
@@ -1888,13 +1946,13 @@ window.GameEngine = (function () {
           reg.stance !== 'retreat' &&
           !reg.def.isLogistics &&
           !reg.def.isStaticHealer &&
-          targetInfo.dist <= effectiveRange + 3 &&
+          targetInfo.dist <= effectiveRange + 6 &&
           s.cooldown <= 0;
 
         // Temps de visée / lancement (~0.9s - 1.2s) pour les unités à distance (permet le kiting & casser la vision !)
         const windupDur = reg.def.windup || 0;
         let readyToFire = false;
-        if (canAttackNow && !(regMoving && windupDur > 0)) {
+        if (canAttackNow && !(regMoving && windupDur > 0 && reg.path.length > 0)) {
           if (windupDur > 0) {
             s.facing = targetInfo.soldier.x >= s.x ? 1 : -1;
             s.windup = (s.windup || 0) + dt;
@@ -1906,19 +1964,23 @@ window.GameEngine = (function () {
             readyToFire = true;
           }
         } else {
-          // Mouvement, perte de portée ou perte de vision -> annule la visée en cours !
+          // Mouvement forcé, perte de portée ou perte de vision -> annule la visée en cours !
           s.windup = 0;
         }
 
         if (readyToFire) {
-          // Tirer révèle temporairement une unité furtive pendant 3,5s (opportunité de riposte !)
-          if (reg.def.canStealth) {
+          // Tirer / attaquer en forêt révèle temporairement pendant 3,5s (opportunité de riposte !)
+          if (reg.isStealthed) {
             reg.stealthRevealTimer = 3.5;
             reg.isStealthed = false;
           }
-          s.cooldown = reg.def.attackCooldown * pMods.cooldownMult * relicCdMult * (0.9 + Math.random() * 0.2);
+          const isArcherCohesion = reg.cohesionBonus && (reg.typeId === 'archer' || reg.typeId === 'fire_archer');
+          const cohesionCdMult = isArcherCohesion ? 0.85 : 1.0;
+          const cohesionDmgMult = reg.cohesionBonus && !isArcherCohesion ? 1.15 : 1.0;
+
+          s.cooldown = reg.def.attackCooldown * pMods.cooldownMult * relicCdMult * cohesionCdMult * (0.9 + Math.random() * 0.2);
           s.facing = targetInfo.soldier.x >= s.x ? 1 : -1;
-          const dmg = reg.def.damage * stance.damageMult * buffDmg * forgeDmg * elevDmgMult * pMods.damageMult * counterMult * relicDmgMult;
+          const dmg = reg.def.damage * stance.damageMult * buffDmg * forgeDmg * elevDmgMult * pMods.damageMult * counterMult * relicDmgMult * cohesionDmgMult;
 
           if (reg.def.projectile) {
             state.projectiles.push({
@@ -1935,6 +1997,7 @@ window.GameEngine = (function () {
               damage: dmg,
               splash: (reg.def.splash || 0) * pMods.splashMult,
               leavesFire: !!reg.def.leavesFire,
+              burnsForest: reg.team === 'ally' && reg.typeId === 'mage' && !!state.unlockedPassives.mag_wildfire,
               fireMult: pMods.fireMult,
               progress: 0,
               duration: Math.max(0.25, targetInfo.dist / (reg.def.projectile === 'fireball' ? 115 : 145)),
@@ -1972,6 +2035,21 @@ window.GameEngine = (function () {
           applySplashDamage(p.targetX, p.targetY, p.splash, p.damage, p.team, col, p.type === 'boulder' || p.type === 'fireball' || p.type === 'fire_arrow');
         } else if (p.targetSoldier && p.targetSoldier.alive) {
           applyDamage(p.targetSoldier, p.targetReg, p.damage, { isFire: p.type === 'fire_arrow', isRanged: true });
+        }
+        if (p.burnsForest && window.GameMap.isNearForest(p.targetX, p.targetY)) {
+          const burned = window.GameMap.burnForestAt(p.targetX, p.targetY, 40);
+          if (burned > 0) {
+            state.fireZones.push({
+              x: p.targetX,
+              y: p.targetY,
+              radius: 34,
+              team: p.team,
+              dps: 14,
+              timer: 5.5,
+              tick: 0,
+            });
+            showBanner(`🔥 Incendie Forestier ! (${burned} arbres brûlés — furtivité brisée !)`, 2.5);
+          }
         }
         if (p.leavesFire) {
           const fm = p.fireMult || 1;
@@ -2105,6 +2183,12 @@ window.GameEngine = (function () {
       case 'upgradeBuilding':
         upgradeBacklaneBuilding(cmd.buildingId);
         break;
+      case 'toggleBuildingPause':
+        toggleBuildingPause(cmd.buildingId);
+        break;
+      case 'toggleAllProduction':
+        toggleAllProduction(cmd.paused);
+        break;
       case 'sellBuilding':
         sellBacklaneBuilding(cmd.buildingId);
         break;
@@ -2201,6 +2285,7 @@ window.GameEngine = (function () {
         ty: b.ty,
         progress: Math.round(b.progress * 10) / 10,
         interval: b.interval,
+        paused: !!b.paused,
       })),
       bu: state.backlaneUnits.map((u) => ({
         id: u.id,

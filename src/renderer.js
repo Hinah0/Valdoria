@@ -1014,11 +1014,18 @@ window.Renderer = (function () {
         ctx.fillRect(bx, by + 5, Math.max(1, Math.round(barW * ((reg.morale ?? 100) / 100))), 2);
       }
 
-      if (reg.garrisonId || reg.routed || (reg.isStealthed && reg.team === 'ally')) {
-        ctx.fillStyle = reg.garrisonId ? '#fde68a' : reg.routed ? '#fb923c' : '#86efac';
+      if (reg.garrisonId || reg.routed || (reg.isStealthed && reg.team === 'ally') || (reg.cohesionBonus && reg.team === 'ally')) {
+        ctx.fillStyle = reg.garrisonId ? '#fde68a' : reg.routed ? '#fb923c' : reg.isStealthed ? '#86efac' : '#facc15';
         ctx.font = 'bold 10px MedievalSharp, Georgia, serif';
         ctx.textAlign = 'center';
-        ctx.fillText(reg.garrisonId ? '🏠 GARNISON' : reg.routed ? '⚠️ DÉROUTE' : '🌿 FURTIF', rp.x, by - 4);
+        const tag = reg.garrisonId
+          ? '🏠 GARNISON'
+          : reg.routed
+            ? '⚠️ DÉROUTE'
+            : reg.isStealthed
+              ? '🌿 FURTIF'
+              : '🛡️ REMPART';
+        ctx.fillText(tag, rp.x, by - 4);
       }
 
       if (reg.team === 'ally') {
@@ -1302,11 +1309,20 @@ window.Renderer = (function () {
         }
         const hasForge = B.hasAdjacentForge(b, state.backlaneBuildings);
         if (def.produces && def.interval > 0) {
-          const ratio = Math.min(1, b.progress / def.interval);
-          ctx.fillStyle = 'rgba(15, 17, 24, 0.9)';
-          ctx.fillRect(c.x - 18, c.y - 42, 36, 6);
-          ctx.fillStyle = unitCapped ? '#ef4444' : hasForge ? '#facc15' : '#60a5fa';
-          ctx.fillRect(c.x - 17, c.y - 41, Math.max(1, Math.round(34 * ratio)), 4);
+          if (b.paused) {
+            ctx.fillStyle = 'rgba(20, 14, 8, 0.9)';
+            ctx.fillRect(c.x - 24, c.y - 45, 48, 13);
+            ctx.fillStyle = '#fbbf24';
+            ctx.font = 'bold 9.5px MedievalSharp, Georgia, serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('⏸ PAUSE', c.x, c.y - 35);
+          } else {
+            const ratio = Math.min(1, b.progress / def.interval);
+            ctx.fillStyle = 'rgba(15, 17, 24, 0.9)';
+            ctx.fillRect(c.x - 18, c.y - 42, 36, 6);
+            ctx.fillStyle = unitCapped ? '#ef4444' : hasForge ? '#facc15' : '#60a5fa';
+            ctx.fillRect(c.x - 17, c.y - 41, Math.max(1, Math.round(34 * ratio)), 4);
+          }
         } else if (def.goldPerSec > 0) {
           const onVein = B.isOnGoldVein(b.tx, b.ty, def.w, def.h);
           const rate = Math.round((def.goldPerSec * (onVein ? 1.5 : 1) + ((b.level || 1) > 1 ? 1.5 : 0)) * 10) / 10;

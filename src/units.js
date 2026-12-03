@@ -574,6 +574,16 @@ window.UnitDefs = (function () {
         desc: '+4 tuiles de vision et +22% vitesse d\'incantation',
         effects: { visionBonus: 4, cooldownMult: 0.8 },
       },
+      {
+        id: 'mag_wildfire',
+        unitType: 'mage',
+        name: 'Incendie Forestier',
+        icon: '🔥',
+        cost: 85,
+        researchTime: 10,
+        desc: 'Les sorts des Mages qui touchent une unité en forêt embrasent et brûlent les arbres de la zone, supprimant la furtivité !',
+        effects: { burnsForest: true },
+      },
     ],
     runic_knight: [
       {

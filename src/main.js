@@ -493,6 +493,7 @@
           ${elev > 0 ? `<span class="stat-chip high">▲ +${elev}</span>` : ''}
           ${lead.garrisonId ? '<span class="stat-chip high">🏠 Garnison</span>' : ''}
           ${lead.isStealthed ? '<span class="stat-chip high">🌿 Furtif</span>' : ''}
+          ${lead.cohesionBonus ? '<span class="stat-chip high">🛡️ Rempart</span>' : ''}
         `;
 
         const sameStance = selected.every((r) => r.stance === lead.stance) ? lead.stance : null;
@@ -593,23 +594,36 @@
         const bDef = BDEFS[selB.typeId];
         const lvl = selB.level || 1;
         const canUpg = lvl < 2 && state.gold >= 65;
+        const pauseBtnHtml = bDef.produces
+          ? `<button id="btn-pause-b" class="mini-btn${selB.paused ? '' : ' active'}">${selB.paused ? '▶ Lancer' : '⏸ Pause'}</button>`
+          : '';
         elTrainQueueBar.innerHTML = `
-          <span><b>${bDef.icon} ${bDef.name} (Nv.${lvl})</b></span>
+          <span><b>${bDef.icon} ${bDef.name} (Nv.${lvl})${bDef.produces ? (selB.paused ? ' • ⏸ En pause' : ' • ▶ Actif') : ''}</b></span>
           <span style="float:right;display:inline-flex;gap:5px;">
+            ${pauseBtnHtml}
             <button id="btn-upg-b" class="mini-btn" ${canUpg ? '' : 'disabled'}>${lvl >= 2 ? 'MAX' : '⬆️ Nv.2 (65 Or)'}</button>
-            <button id="btn-sell-b" class="mini-btn">💰 Vendre (60%)</button>
+            <button id="btn-sell-b" class="mini-btn">💰 Vendre</button>
           </span>
         `;
+        const bPause = document.getElementById('btn-pause-b');
         const bUpg = document.getElementById('btn-upg-b');
         const bSell = document.getElementById('btn-sell-b');
+        if (bPause) bPause.onclick = () => { dispatchCommand({ type: 'toggleBuildingPause', buildingId: selB.id }); refreshHUD(true); };
         if (bUpg) bUpg.onclick = () => { dispatchCommand({ type: 'upgradeBuilding', buildingId: selB.id }); refreshHUD(true); };
         if (bSell) bSell.onclick = () => { dispatchCommand({ type: 'sellBuilding', buildingId: selB.id }); selectedBacklaneBuildingId = null; refreshHUD(true); };
       } else if (selectedBuildType) {
         const bDef = BDEFS[selectedBuildType];
         elTrainQueueBar.textContent = `Placement : ${bDef.icon} ${bDef.name} — Cliquez sur le Domaine (Clic droit pour annuler).`;
       } else {
-        const capInfo = state.roundUnitsCreated >= state.roundUnitCap ? ' • ⚠️ CAP UNITÉS ATTEINT' : '';
-        elTrainQueueBar.textContent = `Domaine : ${bCount} bât. • ${uCount} en route vers 🌀${capInfo}`;
+        const capInfo = state.roundUnitsCreated >= state.roundUnitCap ? ' • ⚠️ CAP ATTEINT' : '';
+        const prodBuildings = state.backlaneBuildings.filter((b) => BDEFS[b.typeId] && BDEFS[b.typeId].produces);
+        const anyActive = prodBuildings.some((b) => !b.paused);
+        const globalToggle = prodBuildings.length > 0
+          ? `<button id="btn-toggle-all-prod" class="mini-btn${anyActive ? ' active' : ''}" style="float:right;">${anyActive ? '⏸ Pause recrutement' : '▶ Lancer recrutement'}</button>`
+          : '';
+        elTrainQueueBar.innerHTML = `<span>Domaine : ${bCount} bât. • ${uCount} en route vers 🌀${capInfo}</span>${globalToggle}`;
+        const btnAll = document.getElementById('btn-toggle-all-prod');
+        if (btnAll) btnAll.onclick = () => { dispatchCommand({ type: 'toggleAllProduction', paused: anyActive }); refreshHUD(true); };
       }
 
       const upgSig = `${Math.floor(state.gold / 10)}:${state.upgrades.economy}:${state.upgrades.weapons}:${state.upgrades.armor}`;
