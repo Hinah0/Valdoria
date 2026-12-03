@@ -1,0 +1,515 @@
+class_name BattleWorld3D
+extends Node3D
+
+# Carte 3D complète de Valdoria (120m x 76m) :
+# - Relief 3D sculpté (6 collines avec rampes douces + rivière sinueuse)
+# - 3 ponts en pierre 3D voûtés
+# - Forêts 3D traversables qui bloquent la vision, donnent la furtivité et peuvent être brûlées !
+# - Tours de guet 3D destructibles avec torches lumineuses
+# - 6 Points Stratégiques 3D capturables
+# - Ambiances aléatoires : Normal, Neige (particules 3D), Nuit (vraies lumières chaudes, 0 malus vision)
+
+const MAP_W := 120.0
+const MAP_H := 76.0
+const GRID_X := 96
+const GRID_Z := 60
+
+var ambiance := "clear" # "clear" | "snow" | "night"
+var trees: Array[Dictionary] = [] # {node, pos, burned}
+var towers: Array[Dictionary] = [] # {id, node, pos, team, hp, max_hp, destroyed, hp_bar}
+var capture_points: Array[Dictionary] = [] # {id, name, pos, owner, progress, ring_mat, flag_mat}
+
+var sun_light: DirectionalLight3D
+var world_env: WorldEnvironment
+var terrain_mesh: MeshInstance3D
+var water_mesh: MeshInstance3D
+var snow_particles: GPUParticles3D
+var props_root: Node3D
+
+# 6 collines stratégiques (cx, cz, rx, rz, height)
+const HILLS := [
+	{"cx": 34.0, "cz": 14.0, "rx": 11.0, "rz": 8.0, "h": 3.4},
+	{"cx": 33.0, "cz": 60.0, "rx": 11.0, "rz": 8.5, "h": 3.4},
+	{"cx": 76.0, "cz": 36.0, "rx": 12.0, "rz": 9.5, "h": 3.8},
+	{"cx": 80.0, "cz": 12.0, "rx": 10.5, "rz": 7.5, "h": 2.8},
+	{"cx": 80.0, "cz": 62.0, "rx": 10.5, "rz": 8.0, "h": 2.8},
+]
+
+const BRIDGE_ZS := [18.0, 38.0, 58.0]
+
+func _ready() -> void:
+	props_root = Node3D.new()
+	add_child(props_root)
+	_setup_lighting_and_env()
+	_build_terrain()
+	_build_water()
+	_build_bridges()
+	_build_capture_points()
+	_build_towers()
+	_build_forests()
+	_setup_snow_particles()
+	apply_ambiance("clear")
+
+func get_river_x(z: float) -> float:
+	return 60.0 + sin(z * 0.14) * 3.8
+
+func is_bridge_at(x: float, z: float) -> bool:
+	var rx := get_river_x(z)
+	if abs(x - rx) > 4.2:
+		return false
+	for bz in BRIDGE_ZS:
+		if abs(z - bz) <= 3.1:
+			return true
+	return false
+
+func is_water_at(x: float, z: float) -> bool:
+	if is_bridge_at(x, z):
+		return false
+	return abs(x - get_river_x(z)) < 3.0
+
+func get_height_at(x: float, z: float) -> float:
+	if is_water_at(x, z):
+		return -0.75
+	if is_bridge_at(x, z):
+		var rx := get_river_x(z)
+		var t := clampf(1.0 - abs(x - rx) / 4.2, 0.0, 1.0)
+		return 0.45 + t * 0.45
+	var h := 0.0
+	for hill in HILLS:
+		var dx: float = (x - float(hill["cx"])) / float(hill["rx"])
+		var dz: float = (z - float(hill["cz"])) / float(hill["rz"])
+		var d2: float = dx * dx + dz * dz
+		if d2 < 1.0:
+			var smooth := pow(1.0 - d2, 1.6)
+			h = maxf(h, float(hill["h"]) * smooth)
+	return h
+
+func get_elevation_level(x: float, z: float) -> int:
+	var h := get_height_at(x, z)
+	if h >= 2.2:
+		return 2
+	if h >= 0.9:
+		return 1
+	return 0
+
+func is_in_forest(pos: Vector3) -> bool:
+	for t in trees:
+		if t["burned"]:
+			continue
+		var tp: Vector3 = t["pos"]
+		var d2 := (tp.x - pos.x) * (tp.x - pos.x) + (tp.z - pos.z) * (tp.z - pos.z)
+		if d2 <= 16.0:
+			return true
+	return false
+
+func has_line_of_sight(from_pos: Vector3, to_pos: Vector3) -> bool:
+	var dist := Vector2(to_pos.x - from_pos.x, to_pos.z - from_pos.z).length()
+	if dist <= 6.5:
+		return true
+	var steps := int(clampf(dist / 2.2, 3, 24))
+	var start_h := from_pos.y + 1.2
+	var end_h := to_pos.y + 1.2
+	for i in range(1, steps):
+		var frac := float(i) / float(steps)
+		var px := lerpf(from_pos.x, to_pos.x, frac)
+		var pz := lerpf(from_pos.z, to_pos.z, frac)
+		var ray_h := lerpf(start_h, end_h, frac)
+		if get_height_at(px, pz) > ray_h + 0.45:
+			return false
+	return true
+
+func burn_forest_at(pos: Vector3, radius: float = 6.5) -> int:
+	var burned := 0
+	var r2 := radius * radius
+	for t in trees:
+		if t["burned"]:
+			continue
+		var tp: Vector3 = t["pos"]
+		var d2 := (tp.x - pos.x) * (tp.x - pos.x) + (tp.z - pos.z) * (tp.z - pos.z)
+		if d2 <= r2:
+			t["burned"] = true
+			var node: Node3D = t["node"]
+			if is_instance_valid(node):
+				node.visible = false
+			burned += 1
+	return burned
+
+func reset_round_world(new_ambiance: String) -> void:
+	for t in trees:
+		t["burned"] = false
+		if is_instance_valid(t["node"]):
+			t["node"].visible = true
+	for tw in towers:
+		tw["hp"] = tw["max_hp"]
+		tw["destroyed"] = false
+		if is_instance_valid(tw["node"]):
+			tw["node"].scale = Vector3.ONE
+	apply_ambiance(new_ambiance)
+
+func _setup_lighting_and_env() -> void:
+	sun_light = DirectionalLight3D.new()
+	sun_light.rotation_degrees = Vector3(-48, -32, 0)
+	sun_light.shadow_enabled = true
+	sun_light.shadow_bias = 0.04
+	sun_light.directional_shadow_max_distance = 160.0
+	add_child(sun_light)
+
+	world_env = WorldEnvironment.new()
+	var env := Environment.new()
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky.sky_material = sky_mat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.glow_enabled = true
+	env.glow_intensity = 0.35
+	env.glow_bloom = 0.15
+	env.fog_enabled = true
+	env.fog_density = 0.0045
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.65
+	world_env.environment = env
+	add_child(world_env)
+
+func apply_ambiance(mode: String) -> void:
+	ambiance = mode
+	var env := world_env.environment
+	var sky_mat := env.sky.sky_material as ProceduralSkyMaterial
+	if mode == "snow":
+		sun_light.light_color = Color(0.88, 0.94, 1.0)
+		sun_light.light_energy = 1.25
+		sky_mat.sky_top_color = Color(0.55, 0.68, 0.84)
+		sky_mat.sky_horizon_color = Color(0.82, 0.88, 0.95)
+		env.fog_light_color = Color(0.80, 0.87, 0.94)
+		env.fog_density = 0.0065
+		env.ambient_light_energy = 0.82
+		if snow_particles:
+			snow_particles.emitting = true
+	elif mode == "night":
+		# Nuit purement esthétique : éclairage lunaire bleu + torches chaudes (aucun malus de vision)
+		sun_light.light_color = Color(0.42, 0.56, 0.95)
+		sun_light.light_energy = 0.62
+		sky_mat.sky_top_color = Color(0.03, 0.05, 0.14)
+		sky_mat.sky_horizon_color = Color(0.08, 0.12, 0.24)
+		env.fog_light_color = Color(0.07, 0.10, 0.20)
+		env.fog_density = 0.0055
+		env.ambient_light_energy = 0.48
+		if snow_particles:
+			snow_particles.emitting = false
+	else:
+		sun_light.light_color = Color(1.0, 0.94, 0.82)
+		sun_light.light_energy = 1.45
+		sky_mat.sky_top_color = Color(0.24, 0.52, 0.86)
+		sky_mat.sky_horizon_color = Color(0.76, 0.85, 0.92)
+		env.fog_light_color = Color(0.72, 0.82, 0.88)
+		env.fog_density = 0.0042
+		env.ambient_light_energy = 0.65
+		if snow_particles:
+			snow_particles.emitting = false
+	_rebuild_terrain_colors()
+
+func _build_terrain() -> void:
+	terrain_mesh = MeshInstance3D.new()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 0.92
+	terrain_mesh.material_override = mat
+	add_child(terrain_mesh)
+	_rebuild_terrain_colors()
+
+func _rebuild_terrain_colors() -> void:
+	if not terrain_mesh:
+		return
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var dx := MAP_W / float(GRID_X)
+	var dz := MAP_H / float(GRID_Z)
+
+	for gz in range(GRID_Z):
+		for gx in range(GRID_X):
+			var x0 := gx * dx
+			var z0 := gz * dz
+			var x1 := x0 + dx
+			var z1 := z0 + dz
+			var p00 := Vector3(x0, get_height_at(x0, z0), z0)
+			var p10 := Vector3(x1, get_height_at(x1, z0), z0)
+			var p01 := Vector3(x0, get_height_at(x0, z1), z1)
+			var p11 := Vector3(x1, get_height_at(x1, z1), z1)
+
+			var c00 := _terrain_color(p00)
+			var c10 := _terrain_color(p10)
+			var c01 := _terrain_color(p01)
+			var c11 := _terrain_color(p11)
+
+			st.set_color(c00); st.add_vertex(p00)
+			st.set_color(c10); st.add_vertex(p10)
+			st.set_color(c11); st.add_vertex(p11)
+
+			st.set_color(c00); st.add_vertex(p00)
+			st.set_color(c11); st.add_vertex(p11)
+			st.set_color(c01); st.add_vertex(p01)
+
+	st.generate_normals()
+	terrain_mesh.mesh = st.commit()
+
+func _terrain_color(p: Vector3) -> Color:
+	var is_snow := ambiance == "snow"
+	if p.y < -0.25:
+		return Color(0.18, 0.34, 0.45)
+	# Routes vers les 3 ponts
+	var on_road := false
+	for bz in BRIDGE_ZS:
+		if abs(p.z - bz) < 2.1 and p.x > 14.0 and p.x < 104.0 and p.y < 0.7:
+			on_road = true
+			break
+	if on_road:
+		return Color(0.72, 0.76, 0.80) if is_snow else Color(0.56, 0.48, 0.35)
+	# Pentes rocheuses des collines
+	var slope := absf(get_height_at(p.x + 1.0, p.z) - p.y) + absf(get_height_at(p.x, p.z + 1.0) - p.y)
+	if slope > 0.38 and p.y > 0.25:
+		return Color(0.58, 0.62, 0.68) if is_snow else Color(0.46, 0.36, 0.27)
+	# Terres sombres ennemies à l'Est
+	if p.x > 88.0:
+		return Color(0.58, 0.62, 0.66) if is_snow else Color(0.28, 0.25, 0.24)
+	# Village pavé à l'Ouest
+	if p.x < 22.0 and p.z > 24.0 and p.z < 52.0:
+		return Color(0.75, 0.79, 0.84) if is_snow else Color(0.52, 0.54, 0.58)
+	# Prairie / Colline
+	var noise := sin(p.x * 0.45) * cos(p.z * 0.45) * 0.04
+	if is_snow:
+		return Color(0.86 + noise, 0.90 + noise, 0.95 + noise)
+	if p.y > 2.0:
+		return Color(0.36 + noise, 0.62 + noise, 0.24 + noise)
+	if p.y > 0.7:
+		return Color(0.30 + noise, 0.56 + noise, 0.21 + noise)
+	return Color(0.25 + noise, 0.49 + noise, 0.19 + noise)
+
+func _build_water() -> void:
+	water_mesh = MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(MAP_W, MAP_H)
+	water_mesh.mesh = plane
+	water_mesh.position = Vector3(MAP_W * 0.5, -0.30, MAP_H * 0.5)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.14, 0.46, 0.74, 0.84)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.roughness = 0.18
+	mat.metallic = 0.15
+	water_mesh.material_override = mat
+	add_child(water_mesh)
+
+func _build_bridges() -> void:
+	var stone_mat := StandardMaterial3D.new()
+	stone_mat.albedo_color = Color(0.58, 0.54, 0.48)
+	stone_mat.roughness = 0.85
+
+	var trim_mat := StandardMaterial3D.new()
+	trim_mat.albedo_color = Color(0.44, 0.39, 0.34)
+	trim_mat.roughness = 0.9
+
+	for bz in BRIDGE_ZS:
+		var rx := get_river_x(bz)
+		var deck := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(9.0, 0.7, 5.8)
+		deck.mesh = box
+		deck.material_override = stone_mat
+		deck.position = Vector3(rx, 0.35, bz)
+		props_root.add_child(deck)
+
+		for side in [-2.65, 2.65]:
+			var wall := MeshInstance3D.new()
+			var wbox := BoxMesh.new()
+			wbox.size = Vector3(9.2, 0.75, 0.45)
+			wall.mesh = wbox
+			wall.material_override = trim_mat
+			wall.position = Vector3(rx, 0.95, bz + side)
+			props_root.add_child(wall)
+
+func _build_capture_points() -> void:
+	var defs := [
+		{"id": "cp_nw", "name": "Tour Nord-Ouest", "pos": Vector3(34.0, 0, 14.0)},
+		{"id": "cp_sw", "name": "Crête Sud-Ouest", "pos": Vector3(33.0, 0, 60.0)},
+		{"id": "cp_mid", "name": "Pont Central", "pos": Vector3(54.0, 0, 38.0)},
+		{"id": "cp_east", "name": "Colline Centrale", "pos": Vector3(76.0, 0, 36.0)},
+		{"id": "cp_ne", "name": "Mine Nord-Est", "pos": Vector3(80.0, 0, 12.0)},
+		{"id": "cp_se", "name": "Autel Sud-Est", "pos": Vector3(80.0, 0, 62.0)},
+	]
+	for d in defs:
+		var p: Vector3 = d["pos"]
+		p.y = get_height_at(p.x, p.z)
+		var root := Node3D.new()
+		root.position = p
+		props_root.add_child(root)
+
+		var ring := MeshInstance3D.new()
+		var torus := TorusMesh.new()
+		torus.inner_radius = 4.6
+		torus.outer_radius = 5.0
+		ring.mesh = torus
+		ring.position.y = 0.12
+		var rmat := StandardMaterial3D.new()
+		rmat.albedo_color = Color(0.85, 0.85, 0.9, 0.75)
+		rmat.emission_enabled = true
+		rmat.emission = Color(0.75, 0.78, 0.85)
+		rmat.emission_energy_multiplier = 0.6
+		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		ring.material_override = rmat
+		root.add_child(ring)
+
+		var pole := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.12
+		cyl.bottom_radius = 0.16
+		cyl.height = 4.5
+		pole.mesh = cyl
+		pole.position.y = 2.25
+		root.add_child(pole)
+
+		var flag := MeshInstance3D.new()
+		var fbox := BoxMesh.new()
+		fbox.size = Vector3(1.8, 1.0, 0.12)
+		flag.mesh = fbox
+		flag.position = Vector3(0.9, 3.9, 0)
+		var fmat := StandardMaterial3D.new()
+		fmat.albedo_color = Color(0.85, 0.85, 0.88)
+		flag.material_override = fmat
+		root.add_child(flag)
+
+		capture_points.append({
+			"id": d["id"], "name": d["name"], "pos": p,
+			"owner": "neutral", "progress": 0.0,
+			"ring_mat": rmat, "flag_mat": fmat,
+		})
+
+func _build_towers() -> void:
+	var specs := [
+		{"id": "tw_ally_1", "pos": Vector3(16.0, 0, 28.0), "team": "ally", "hp": 700.0},
+		{"id": "tw_ally_2", "pos": Vector3(16.0, 0, 48.0), "team": "ally", "hp": 700.0},
+		{"id": "tw_ally_3", "pos": Vector3(46.0, 0, 31.0), "team": "ally", "hp": 750.0},
+		{"id": "tw_enemy_1", "pos": Vector3(102.0, 0, 20.0), "team": "enemy", "hp": 950.0},
+		{"id": "tw_enemy_2", "pos": Vector3(105.0, 0, 38.0), "team": "enemy", "hp": 1150.0},
+		{"id": "tw_enemy_3", "pos": Vector3(102.0, 0, 56.0), "team": "enemy", "hp": 950.0},
+	]
+	var stone_mat := StandardMaterial3D.new()
+	stone_mat.albedo_color = Color(0.45, 0.46, 0.50)
+	stone_mat.roughness = 0.88
+
+	for s in specs:
+		var p: Vector3 = s["pos"]
+		p.y = get_height_at(p.x, p.z)
+		var root := Node3D.new()
+		root.position = p
+		props_root.add_child(root)
+
+		var body := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(3.8, 6.2, 3.8)
+		body.mesh = box
+		body.position.y = 3.1
+		body.material_override = stone_mat
+		root.add_child(body)
+
+		var roof := MeshInstance3D.new()
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.1
+		cone.bottom_radius = 2.9
+		cone.height = 3.4
+		cone.radial_segments = 4
+		roof.mesh = cone
+		roof.rotation_degrees.y = 45.0
+		roof.position.y = 7.9
+		var rmat := StandardMaterial3D.new()
+		rmat.albedo_color = Color(0.18, 0.36, 0.68) if s["team"] == "ally" else Color(0.62, 0.14, 0.16)
+		roof.material_override = rmat
+		root.add_child(roof)
+
+		# Torche chaude (superbe en ambiance Nuit !)
+		var torch := OmniLight3D.new()
+		torch.light_color = Color(1.0, 0.64, 0.25)
+		torch.light_energy = 1.8
+		torch.omni_range = 12.0
+		torch.position = Vector3(0, 4.5, 2.3)
+		root.add_child(torch)
+
+		towers.append({
+			"id": s["id"], "node": root, "pos": p, "team": s["team"],
+			"hp": s["hp"], "max_hp": s["hp"], "destroyed": false,
+		})
+
+func _build_forests() -> void:
+	var groves := [
+		Rect2(24, 22, 12, 10),
+		Rect2(36, 42, 12, 10),
+		Rect2(47, 16, 8, 9),
+		Rect2(66, 16, 10, 9),
+		Rect2(65, 45, 11, 10),
+		Rect2(88, 22, 9, 10),
+		Rect2(88, 44, 9, 10),
+	]
+	var trunk_mat := StandardMaterial3D.new()
+	trunk_mat.albedo_color = Color(0.36, 0.22, 0.13)
+	var leaf_mat := StandardMaterial3D.new()
+	leaf_mat.albedo_color = Color(0.16, 0.42, 0.16)
+	leaf_mat.roughness = 0.85
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	for g in groves:
+		for i in range(14):
+			var tx := rng.randf_range(g.position.x, g.position.x + g.size.x)
+			var tz := rng.randf_range(g.position.y, g.position.y + g.size.y)
+			if is_water_at(tx, tz) or get_height_at(tx, tz) > 1.2:
+				continue
+			var ty := get_height_at(tx, tz)
+			var tree := Node3D.new()
+			tree.position = Vector3(tx, ty, tz)
+			var sc := rng.randf_range(0.85, 1.35)
+			tree.scale = Vector3.ONE * sc
+			props_root.add_child(tree)
+
+			var trunk := MeshInstance3D.new()
+			var tcyl := CylinderMesh.new()
+			tcyl.top_radius = 0.18
+			tcyl.bottom_radius = 0.28
+			tcyl.height = 1.8
+			trunk.mesh = tcyl
+			trunk.position.y = 0.9
+			trunk.material_override = trunk_mat
+			tree.add_child(trunk)
+
+			var crown := MeshInstance3D.new()
+			var cmesh := CylinderMesh.new()
+			cmesh.top_radius = 0.05
+			cmesh.bottom_radius = 1.45
+			cmesh.height = 3.2
+			crown.mesh = cmesh
+			crown.position.y = 3.1
+			crown.material_override = leaf_mat
+			tree.add_child(crown)
+
+			trees.append({"node": tree, "pos": Vector3(tx, ty, tz), "burned": false})
+
+func _setup_snow_particles() -> void:
+	snow_particles = GPUParticles3D.new()
+	snow_particles.amount = 650
+	snow_particles.lifetime = 4.5
+	snow_particles.emitting = false
+	snow_particles.position = Vector3(MAP_W * 0.5, 26.0, MAP_H * 0.5)
+	var pmat := ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pmat.emission_box_extents = Vector3(MAP_W * 0.5, 1.0, MAP_H * 0.5)
+	pmat.gravity = Vector3(-1.2, -5.5, 0.8)
+	pmat.scale_min = 0.12
+	pmat.scale_max = 0.24
+	snow_particles.process_material = pmat
+	var flake := SphereMesh.new()
+	flake.radius = 0.5
+	flake.height = 1.0
+	var fmat := StandardMaterial3D.new()
+	fmat.albedo_color = Color(0.95, 0.98, 1.0)
+	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	flake.material = fmat
+	snow_particles.draw_pass_1 = flake
+	add_child(snow_particles)

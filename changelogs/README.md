@@ -4,6 +4,7 @@ Retrouvez ici toutes les évolutions du jeu, classées de la plus récente à la
 
 | Version | Date | Résumé |
 | :--- | :--- | :--- |
+| **[v0.22.0](v0.22.0-valdoria-3d-godot-4.md)** | 03/12/2026 | **Valdoria 3D natif sous Godot 4** : vraie 3D fluide (modèles `.glb` KayKit, collines 3D, vraies ombres/lumières, caméra RTS 360° façon Broken Arrow/Mechabellum, toutes les mécaniques tactiques + lanceur `Jouer_Valdoria_3D.bat`) |
 | **[v0.21.0](v0.21.0-production-aoe-forets-incendie-rempart-et-soin.md)** | 03/12/2026 | Recrutement manuel + Pause façon Age of Empires, forêts traversables donnant furtivité, passif Mage **Incendie Forestier**, bonus **Rempart/Cohésion** entre unités du même type, auto-attaque à portée, nouvelle eau propre et correctif du soin à bas PV |
 | **[v0.20.0](v0.20.0-refonte-visuelle-complete-6-packs-pixel-art.md)** | 03/12/2026 | Grande refonte visuelle pixel art : 8 bâtiments du Domaine (*Tiny Swords*), Autel/Portail & Terres Sombres (*Ancient Ruins*), rivière (*Mystic Woods*), VFX animés feu/magie/soin (*16×16*) et icônes médiévales (*Shikashi*) |
 | **[v0.19.0](v0.19.0-pixel-champions-unites-animees.md)** | 03/12/2026 | Remplacement des unités alliées par les **8 personnages animés du pack Pixel Champions v3** (Oratio, Ley, Wyvera, Glenys, Prime, Linail, Hex, Ouzo + variantes d'élite pour les fusions) |

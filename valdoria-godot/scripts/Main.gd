@@ -1,0 +1,1307 @@
+extends Node3D
+
+# Contrôleur principal de VALDORIA 3D (Godot 4)
+# Regroupe : Monde 3D, Caméra RTS 360°, Régiments KayKit 3D, Combat, Soin qui ranime,
+# Domaine Intendant (Pause/Lancer façon AoE), Draft Roguelike PvE Infini & HUD Médiéval.
+
+var world: BattleWorld3D
+var rts_cam: RTSCamera
+var overlay_2d: Overlay2D
+var units_root: Node3D
+var fx_root: Node3D
+
+var regiments: Array[Regiment3D] = []
+var projectiles: Array[Dictionary] = []
+var fire_zones: Array[Dictionary] = []
+var domain_buildings: Array[Dictionary] = [] # {id, type_id, progress, paused}
+
+var next_reg_id := 1
+var next_bld_id := 1
+
+# État de la partie
+var round_num := 1
+var best_round := 1
+var phase := "deployment" # "deployment" | "playing" | "draft" | "defeat"
+var deploy_timer := 30.0
+var paused := false
+var active_role := "commander" # "commander" | "steward"
+
+var gold := 180.0
+var round_units_created := 0
+var round_unit_cap := 4
+var enemy_reserves: Array[String] = []
+var enemy_spawn_timer := 12.0
+
+var unlocked_passives: Dictionary = {}
+var active_relics: Array[String] = []
+var draft_choices: Array[String] = []
+var draft_rerolled: Array[bool] = [false, false, false]
+var draft_picked := -1
+var support_cds := {"volley": 0.0, "dragon": 0.0, "horn": 0.0}
+var pending_support := ""
+
+# Contrôles souris
+var left_drag_start := Vector2.ZERO
+var left_dragging := false
+var right_drag_start := Vector2.ZERO
+var right_dragging := false
+var right_moved := false
+var inspected_enemy: Regiment3D = null
+
+# Références UI
+var lbl_round: Label
+var lbl_gold: Label
+var lbl_gold_rate: Label
+var lbl_units: Label
+var lbl_ambiance: Label
+var deploy_bar: PanelContainer
+var lbl_deploy: Label
+var lbl_banner: Label
+var banner_timer := 0.0
+var settings_menu: PanelContainer
+var btn_cmd_tab: Button
+var btn_stw_tab: Button
+
+var dock_commander: PanelContainer
+var lbl_sel_name: Label
+var lbl_sel_stats: Label
+var passives_box: HBoxContainer
+var stance_btns: Dictionary = {}
+
+var dock_steward: PanelContainer
+var steward_bld_list: VBoxContainer
+var steward_build_btns: HBoxContainer
+var btn_toggle_all_prod: Button
+var support_btns: Dictionary = {}
+
+var draft_overlay: ColorRect
+var draft_cards_box: HBoxContainer
+var btn_next_round: Button
+var lbl_draft_title: Label
+
+func _ready() -> void:
+	units_root = Node3D.new()
+	fx_root = Node3D.new()
+	add_child(units_root)
+	add_child(fx_root)
+
+	world = BattleWorld3D.new()
+	add_child(world)
+
+	rts_cam = RTSCamera.new()
+	add_child(rts_cam)
+
+	_build_ui()
+	_start_new_game()
+
+func _start_new_game() -> void:
+	for r in regiments:
+		if is_instance_valid(r):
+			r.queue_free()
+	regiments.clear()
+	_clear_fx()
+	domain_buildings.clear()
+	unlocked_passives.clear()
+	active_relics.clear()
+	next_reg_id = 1
+	next_bld_id = 1
+	round_num = 1
+	gold = 180.0
+	support_cds = {"volley": 0.0, "dragon": 0.0, "horn": 0.0}
+	domain_buildings.append({"id": next_bld_id, "type_id": "mine", "progress": 0.0, "paused": false})
+	next_bld_id += 1
+
+	# Garnison alliée de départ en 3D
+	_spawn_regiment("infantry", Vector3(30.0, 0, 36.0), "defend")
+	_spawn_regiment("pikeman", Vector3(30.0, 0, 52.0), "defend")
+	_spawn_regiment("archer", Vector3(33.0, 0, 15.0), "defend")
+	_spawn_regiment("knight", Vector3(24.0, 0, 38.0), "attack")
+	_spawn_regiment("mage", Vector3(22.0, 0, 32.0), "defend")
+	_spawn_regiment("healer", Vector3(24.0, 0, 44.0), "defend")
+	_spawn_regiment("witcher", Vector3(28.0, 0, 26.0), "attack")
+
+	_begin_round(1)
+
+func _begin_round(rnum: int) -> void:
+	round_num = rnum
+	best_round = maxi(best_round, round_num)
+	phase = "deployment"
+	deploy_timer = 30.0
+	round_units_created = 0
+	round_unit_cap = 3 + mini(5, round_num / 2) + int(_relic_sum("unit_cap"))
+	var pool := ["clear", "snow", "night"]
+	var amb: String = pool[randi() % pool.size()]
+	world.reset_round_world(amb)
+
+	# Nettoie anciens ennemis
+	for i in range(regiments.size() - 1, -1, -1):
+		if regiments[i].team == "enemy" or not regiments[i].alive:
+			if is_instance_valid(regiments[i]):
+				regiments[i].queue_free()
+			regiments.remove_at(i)
+
+	# Soigne légèrement les survivants alliés entre les manches
+	for r in regiments:
+		if r.team == "ally" and r.alive:
+			r.heal_and_revive(65.0)
+
+	_spawn_round_enemies(round_num)
+	draft_overlay.visible = false
+	_show_banner("Manche %d — Phase de déploiement (30s) ! Placez vos troupes & lancez le recrutement." % round_num, 4.5)
+	_refresh_hud()
+
+func _spawn_round_enemies(rnum: int) -> void:
+	var hp_mult := 1.0 + (rnum - 1) * 0.16
+	if rnum == 1:
+		_spawn_regiment("orc_infantry", Vector3(92.0, 0, 38.0), "defend", hp_mult)
+		_spawn_regiment("orc_archer", Vector3(88.0, 0, 30.0), "defend", hp_mult)
+		_spawn_regiment("demon", Vector3(92.0, 0, 56.0), "defend", hp_mult)
+		enemy_reserves = ["demon", "orc_archer", "blood_monster"]
+	elif rnum == 2:
+		_spawn_regiment("orc_infantry", Vector3(94.0, 0, 36.0), "defend", hp_mult)
+		_spawn_regiment("blood_monster", Vector3(92.0, 0, 42.0), "defend", hp_mult)
+		_spawn_regiment("demon", Vector3(92.0, 0, 56.0), "defend", hp_mult)
+		_spawn_regiment("orc_archer", Vector3(88.0, 0, 20.0), "defend", hp_mult)
+		enemy_reserves = ["demon", "blood_monster", "orc_archer", "orc_infantry"]
+	else:
+		if rnum % 3 == 0:
+			_spawn_regiment("warlord_boss", Vector3(98.0, 0, 38.0), "defend", hp_mult)
+		for i in range(mini(4, 1 + rnum / 2)):
+			_spawn_regiment("demon", Vector3(92.0, 0, 18.0 + i * 13.0), "defend", hp_mult)
+		for i in range(mini(3, 1 + rnum / 2)):
+			_spawn_regiment("blood_monster", Vector3(95.0, 0, 24.0 + i * 15.0), "defend", hp_mult)
+		for i in range(mini(3, 1 + rnum / 3)):
+			_spawn_regiment("orc_archer", Vector3(88.0, 0, 22.0 + i * 16.0), "defend", hp_mult)
+		enemy_reserves.clear()
+		var epool := ["demon", "blood_monster", "orc_infantry", "orc_archer"]
+		for i in range(mini(10, 3 + rnum)):
+			enemy_reserves.append(epool[i % epool.size()])
+	enemy_spawn_timer = 11.0
+
+func _spawn_regiment(type_id: String, pos: Vector3, st: String, hp_scale: float = 1.0) -> Regiment3D:
+	var reg := Regiment3D.new()
+	units_root.add_child(reg)
+	reg.setup(next_reg_id, type_id, pos, st, world, hp_scale)
+	next_reg_id += 1
+	regiments.append(reg)
+	return reg
+
+func _launch_combat() -> void:
+	if phase != "deployment":
+		return
+	phase = "playing"
+	deploy_timer = 0.0
+	for r in regiments:
+		if r.alive and r.team == "enemy":
+			_assign_enemy_order(r)
+	_show_banner("Manche %d — La bataille commence !" % round_num, 3.0)
+	_refresh_hud()
+
+func _assign_enemy_order(r: Regiment3D) -> void:
+	if r.def.get("ranged", false):
+		r.stance = "defend"
+		r.issue_move(Vector3(76.0, 0, 36.0), world, false)
+	else:
+		r.stance = "attack"
+		var bz: float = BattleWorld3D.BRIDGE_ZS[randi() % BattleWorld3D.BRIDGE_ZS.size()]
+		r.issue_move(Vector3(32.0, 0, bz), world, false)
+
+func _process(delta: float) -> void:
+	if banner_timer > 0.0:
+		banner_timer -= delta
+		if banner_timer <= 0.0:
+			lbl_banner.visible = false
+
+	if paused or phase == "draft" or phase == "defeat":
+		return
+
+	if phase == "deployment":
+		deploy_timer -= delta
+		lbl_deploy.text = "DÉPLOIEMENT (Manche %d) : %ds — Placez vos troupes !" % [round_num, maxi(0, ceili(deploy_timer))]
+		_update_regiment_movement_only(delta)
+		if deploy_timer <= 0.0:
+			_launch_combat()
+		return
+
+	# Phase de combat active
+	gold += _get_gold_per_sec() * delta
+	for k in support_cds.keys():
+		if support_cds[k] > 0.0:
+			support_cds[k] = maxf(0.0, support_cds[k] - delta)
+
+	_update_domain_production(delta)
+	_update_enemy_spawns(delta)
+	_update_capture_points(delta)
+	_update_regiments_combat(delta)
+	_update_projectiles(delta)
+	_update_fire_zones(delta)
+	_check_round_end()
+	_refresh_hud()
+
+func _update_regiment_movement_only(delta: float) -> void:
+	for r in regiments:
+		if not r.alive or r.team != "ally":
+			continue
+		_step_regiment_move(r, delta)
+		r.update_visual_upgrades(_has_any_passive(r.type_id), world.ambiance == "night", _get_eff_range(r))
+
+func _update_domain_production(delta: float) -> void:
+	for b in domain_buildings:
+		var def := _get_domain_def(b["type_id"])
+		if def.is_empty() or def["produces"] == "" or b["paused"]:
+			continue
+		if round_units_created >= round_unit_cap:
+			continue
+		b["progress"] += delta
+		if b["progress"] >= float(def["interval"]):
+			b["progress"] = 0.0
+			round_units_created += 1
+			var reg := _spawn_regiment(def["produces"], Vector3(18.0, 0, 38.0), "attack")
+			reg.issue_move(Vector3(34.0, 0, 38.0), world, false)
+			_show_banner("Renfort arrivé : %s !" % reg.def["name"], 2.2)
+
+func _update_enemy_spawns(delta: float) -> void:
+	if enemy_reserves.is_empty():
+		return
+	enemy_spawn_timer -= delta
+	if enemy_spawn_timer <= 0.0:
+		enemy_spawn_timer = maxf(7.5, 13.0 - round_num * 0.6)
+		var etype: String = enemy_reserves.pop_front()
+		var bz: float = BattleWorld3D.BRIDGE_ZS[randi() % BattleWorld3D.BRIDGE_ZS.size()]
+		var hp_mult := 1.0 + (round_num - 1) * 0.16
+		var reg := _spawn_regiment(etype, Vector3(106.0, 0, bz), "attack", hp_mult)
+		_assign_enemy_order(reg)
+
+func _update_capture_points(delta: float) -> void:
+	for cp in world.capture_points:
+		var allies := 0
+		var enemies := 0
+		for r in regiments:
+			if not r.alive:
+				continue
+			if r.position.distance_squared_to(cp["pos"]) <= 36.0:
+				if r.team == "ally":
+					allies += 1
+				else:
+					enemies += 1
+		if allies > enemies:
+			cp["progress"] = minf(100.0, cp["progress"] + 24.0 * delta)
+			if cp["progress"] >= 100.0 and cp["owner"] != "ally":
+				cp["owner"] = "ally"
+				_set_cp_color(cp, Color(0.25, 0.62, 1.0))
+				_show_banner("Point capturé : %s !" % cp["name"], 2.5)
+		elif enemies > allies:
+			cp["progress"] = maxf(-100.0, cp["progress"] - 24.0 * delta)
+			if cp["progress"] <= -100.0 and cp["owner"] != "enemy":
+				cp["owner"] = "enemy"
+				_set_cp_color(cp, Color(0.95, 0.25, 0.25))
+
+func _set_cp_color(cp: Dictionary, col: Color) -> void:
+	var rmat: StandardMaterial3D = cp["ring_mat"]
+	var fmat: StandardMaterial3D = cp["flag_mat"]
+	rmat.albedo_color = Color(col.r, col.g, col.b, 0.78)
+	rmat.emission = col
+	fmat.albedo_color = col
+
+func _update_regiments_combat(delta: float) -> void:
+	var night := world.ambiance == "night"
+	for r in regiments:
+		if not r.alive:
+			continue
+
+		if r.rally_buff_timer > 0.0:
+			r.rally_buff_timer = maxf(0.0, r.rally_buff_timer - delta)
+		if r.stealth_reveal_timer > 0.0:
+			r.stealth_reveal_timer = maxf(0.0, r.stealth_reveal_timer - delta)
+
+		# Bonus Cohésion / Rempart entre régiments du même type proches (<= 11m)
+		r.cohesion_bonus = false
+		for other in regiments:
+			if other == r or not other.alive or other.team != r.team or other.type_id != r.type_id:
+				continue
+			if other.position.distance_squared_to(r.position) <= 121.0:
+				r.cohesion_bonus = true
+				break
+
+		# Furtivité en forêt (pour toutes les unités hors Boss)
+		r.is_stealthed = (not r.def.get("is_boss", false)) and r.stealth_reveal_timer <= 0.0 and world.is_in_forest(r.position)
+
+		# Visibilité des ennemis furtifs (détectés à 1/3 du champ de vision allié)
+		if r.team == "enemy":
+			var visible_to_ally := not r.is_stealthed
+			if r.is_stealthed:
+				for a in regiments:
+					if a.alive and a.team == "ally":
+						var det := float(a.def.get("vision", 18.0)) / 3.0
+						if a.position.distance_to(r.position) <= det:
+							visible_to_ally = true
+							break
+			r.visible = visible_to_ally
+
+		# Sanctuaire de Soin statique : soigne et ranime en zone !
+		if r.def.get("is_healer", false):
+			var hrad := float(r.def.get("heal_radius", 11.5)) * (1.3 if unlocked_passives.has("hea_sanctuary") else 1.0)
+			var hrate := float(r.def.get("heal_per_sec", 18.0)) * (1.5 if unlocked_passives.has("hea_sanctuary") else 1.0)
+			for a in regiments:
+				if a.alive and a.team == r.team and a != r and a.position.distance_to(r.position) <= hrad:
+					a.heal_and_revive(hrate * delta)
+			r.update_visual_upgrades(_has_any_passive(r.type_id), night, 0.0)
+			continue
+
+		var eff_range := _get_eff_range(r)
+		r.update_visual_upgrades(_has_any_passive(r.type_id), night, eff_range)
+
+		var moving := _step_regiment_move(r, delta)
+
+		# Auto-attaque dès qu'un ennemi visible est à portée (ou poursuite en posture Attaque)
+		if r.stance == "retreat":
+			continue
+
+		var target := _find_nearest_enemy(r, maxf(eff_range + 1.5, float(r.def.get("aggro", 14.0)) if r.stance == "attack" else eff_range + 1.5))
+		if target and r.stance == "attack" and not moving and r.position.distance_to(target.position) > eff_range * 0.9:
+			var dir := (target.position - r.position)
+			dir.y = 0.0
+			if dir.length() > 0.1:
+				var spd := _get_eff_speed(r) * 0.85
+				var nx := r.position.x + dir.normalized().x * spd * delta
+				var nz := r.position.z + dir.normalized().z * spd * delta
+				if not world.is_water_at(nx, nz):
+					r.position = Vector3(nx, world.get_height_at(nx, nz), nz)
+					moving = true
+
+		if target and r.position.distance_to(target.position) <= eff_range + 1.2:
+			var look_dir := target.position - r.position
+			look_dir.y = 0.0
+			if look_dir.length() > 0.1:
+				var yaw_ang := atan2(look_dir.x, look_dir.z)
+				for s in r.soldiers:
+					if s["alive"]:
+						(s["node"] as Node3D).rotation.y = yaw_ang
+
+			var windup_dur := float(r.def.get("windup", 0.0))
+			for s in r.soldiers:
+				if not s["alive"]:
+					continue
+				s["cd"] = maxf(0.0, s["cd"] - delta)
+				if s["cd"] > 0.0:
+					continue
+				if windup_dur > 0.0:
+					if moving:
+						s["windup"] = 0.0
+						continue
+					s["windup"] += delta
+					if s["windup"] < windup_dur:
+						continue
+					s["windup"] = 0.0
+				_fire_soldier_attack(r, s, target)
+		else:
+			for s in r.soldiers:
+				s["windup"] = 0.0
+
+func _step_regiment_move(r: Regiment3D, delta: float) -> bool:
+	if r.waypoints.is_empty():
+		return false
+	var wp: Vector3 = r.waypoints[0]
+	var to_wp := Vector3(wp.x - r.position.x, 0.0, wp.z - r.position.z)
+	var dist := to_wp.length()
+	if dist < 0.8:
+		r.waypoints.pop_front()
+		return false
+	var spd := _get_eff_speed(r)
+	var step := minf(dist, spd * delta)
+	var dir := to_wp / dist
+	r.position.x += dir.x * step
+	r.position.z += dir.z * step
+	r.position.y = world.get_height_at(r.position.x, r.position.z)
+
+	var yaw_ang := atan2(dir.x, dir.z)
+	for s in r.soldiers:
+		if not s["alive"]:
+			continue
+		s["phase"] += delta * 11.0
+		var sn: Node3D = s["node"]
+		sn.rotation.y = yaw_ang
+		var wpos: Vector3 = r.position + s["offset"]
+		sn.position.y = (world.get_height_at(wpos.x, wpos.z) - r.position.y) + absf(sin(s["phase"])) * 0.22
+	return true
+
+func _find_nearest_enemy(attacker: Regiment3D, max_dist: float) -> Regiment3D:
+	var best: Regiment3D = null
+	var best_d := max_dist
+	var det_dist := float(attacker.def.get("vision", 18.0)) / 3.0
+	for other in regiments:
+		if not other.alive or other.team == attacker.team:
+			continue
+		var d := attacker.position.distance_to(other.position)
+		if other.is_stealthed and d > det_dist:
+			continue
+		if d < best_d and world.has_line_of_sight(attacker.position, other.position):
+			best_d = d
+			best = other
+	return best
+
+func _fire_soldier_attack(attacker: Regiment3D, s: Dictionary, target: Regiment3D) -> void:
+	# Tirer révèle temporairement une unité furtive pendant 3,5s !
+	if attacker.is_stealthed:
+		attacker.stealth_reveal_timer = 3.5
+		attacker.is_stealthed = false
+
+	var cd_mult := 1.0
+	if attacker.team == "ally":
+		if attacker.type_id == "archer" and unlocked_passives.has("arc_quickdraw"):
+			cd_mult *= 0.78
+		if attacker.cohesion_bonus and attacker.type_id == "archer":
+			cd_mult *= 0.85
+	s["cd"] = float(attacker.def.get("cooldown", 1.1)) * cd_mult * randf_range(0.92, 1.08)
+
+	var dmg := _get_eff_damage(attacker)
+	var elev_diff := world.get_elevation_level(attacker.position.x, attacker.position.z) - world.get_elevation_level(target.position.x, target.position.z)
+	if elev_diff > 0:
+		dmg *= 1.0 + elev_diff * 0.15
+	var anti := float(attacker.def.get("anti_monster", 1.0)) if target.def.get("is_monster", false) else 1.0
+
+	if attacker.def.get("ranged", false):
+		var start_p: Vector3 = attacker.position + s["offset"] + Vector3(0, 1.3, 0)
+		var end_p := target.position + Vector3(randf_range(-1.0, 1.0), 1.0, randf_range(-1.0, 1.0))
+		var pnode := MeshInstance3D.new()
+		var is_fire: bool = attacker.def.get("proj", "arrow") == "fireball"
+		var sm := SphereMesh.new()
+		sm.radius = 0.32 if is_fire else 0.12
+		sm.height = sm.radius * 2.0
+		pnode.mesh = sm
+		var pmat := StandardMaterial3D.new()
+		pmat.albedo_color = Color(1.0, 0.45, 0.1) if is_fire else Color(0.98, 0.96, 0.85)
+		pmat.emission_enabled = true
+		pmat.emission = pmat.albedo_color
+		pmat.emission_energy_multiplier = 2.5 if is_fire else 1.2
+		pnode.material_override = pmat
+		pnode.position = start_p
+		if is_fire:
+			var fl := OmniLight3D.new()
+			fl.light_color = Color(1.0, 0.5, 0.15)
+			fl.light_energy = 2.0
+			fl.omni_range = 6.0
+			pnode.add_child(fl)
+		fx_root.add_child(pnode)
+
+		projectiles.append({
+			"node": pnode, "start": start_p, "end": end_p, "t": 0.0,
+			"dur": clampf(start_p.distance_to(end_p) / (24.0 if is_fire else 32.0), 0.2, 1.1),
+			"dmg": dmg, "anti": anti, "team": attacker.team, "target": target,
+			"splash": float(attacker.def.get("splash", 0.0)) * (1.35 if unlocked_passives.has("mag_arcanecore") else 1.0),
+			"burns_forest": attacker.team == "ally" and attacker.type_id == "mage" and unlocked_passives.has("mag_wildfire"),
+		})
+	else:
+		var armor_b := _relic_sum("all_armor") if target.team == "ally" else 0.0
+		var splash := float(attacker.def.get("splash", 0.0))
+		if splash > 0.0:
+			_apply_splash(target.position, splash, dmg, attacker.team)
+		else:
+			target.apply_damage(dmg, armor_b, anti)
+			if not target.alive and target.team == "enemy":
+				gold += float(target.def.get("bounty", 35))
+
+func _update_projectiles(delta: float) -> void:
+	for i in range(projectiles.size() - 1, -1, -1):
+		var p: Dictionary = projectiles[i]
+		p["t"] += delta / p["dur"]
+		var node: Node3D = p["node"]
+		if p["t"] >= 1.0:
+			if p["splash"] > 0.0:
+				_apply_splash(p["end"], p["splash"], p["dmg"], p["team"])
+			elif is_instance_valid(p["target"]) and p["target"].alive:
+				var armor_b := _relic_sum("all_armor") if p["target"].team == "ally" else 0.0
+				p["target"].apply_damage(p["dmg"], armor_b, p["anti"])
+				if not p["target"].alive and p["target"].team == "enemy":
+					gold += float(p["target"].def.get("bounty", 35))
+			# Passif Mage : Incendie Forestier !
+			if p["burns_forest"] and world.is_in_forest(p["end"]):
+				var burned := world.burn_forest_at(p["end"], 6.8)
+				if burned > 0:
+					_spawn_fire_zone(p["end"], 5.8, p["team"], 16.0, 5.5)
+					_show_banner("Incendie Forestier ! (%d arbres brûlés — furtivité brisée)" % burned, 2.5)
+			if is_instance_valid(node):
+				node.queue_free()
+			projectiles.remove_at(i)
+		else:
+			var t: float = p["t"]
+			var pos: Vector3 = (p["start"] as Vector3).lerp(p["end"], t)
+			pos.y += sin(t * PI) * 2.6
+			if is_instance_valid(node):
+				node.position = pos
+
+func _apply_splash(center: Vector3, radius: float, raw_dmg: float, attacker_team: String) -> void:
+	for r in regiments:
+		if not r.alive or r.team == attacker_team:
+			continue
+		if r.position.distance_to(center) <= radius + 1.5:
+			var armor_b := _relic_sum("all_armor") if r.team == "ally" else 0.0
+			r.apply_damage(raw_dmg, armor_b, 1.0)
+			if not r.alive and r.team == "enemy":
+				gold += float(r.def.get("bounty", 35))
+
+func _spawn_fire_zone(pos: Vector3, radius: float, team: String, dps: float, dur: float) -> void:
+	var disc := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = radius
+	cyl.bottom_radius = radius
+	cyl.height = 0.25
+	disc.mesh = cyl
+	disc.position = Vector3(pos.x, world.get_height_at(pos.x, pos.z) + 0.15, pos.z)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.38, 0.08, 0.55)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.35, 0.05)
+	mat.emission_energy_multiplier = 2.0
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	disc.material_override = mat
+	var fl := OmniLight3D.new()
+	fl.light_color = Color(1.0, 0.45, 0.1)
+	fl.light_energy = 2.6
+	fl.omni_range = radius * 2.2
+	fl.position.y = 1.5
+	disc.add_child(fl)
+	fx_root.add_child(disc)
+	fire_zones.append({"node": disc, "pos": pos, "radius": radius, "team": team, "dps": dps, "timer": dur})
+
+func _update_fire_zones(delta: float) -> void:
+	for i in range(fire_zones.size() - 1, -1, -1):
+		var f: Dictionary = fire_zones[i]
+		f["timer"] -= delta
+		for r in regiments:
+			if r.alive and r.team != f["team"] and r.position.distance_to(f["pos"]) <= f["radius"] + 1.2:
+				r.apply_damage(f["dps"] * delta, 0.0, 1.0)
+		if f["timer"] <= 0.0:
+			if is_instance_valid(f["node"]):
+				f["node"].queue_free()
+			fire_zones.remove_at(i)
+
+func _check_round_end() -> void:
+	var allies_alive := 0
+	var enemies_alive := 0
+	for r in regiments:
+		if not r.alive:
+			continue
+		if r.team == "ally":
+			allies_alive += 1
+		else:
+			enemies_alive += 1
+	if allies_alive == 0:
+		phase = "defeat"
+		_show_banner("Défaite à la Manche %d (Record : %d) — Cliquez sur Recommencer !" % [round_num, best_round], 99.0)
+	elif enemies_alive == 0 and enemy_reserves.is_empty():
+		gold += 110.0 + round_num * 25.0
+		_open_roguelike_draft()
+
+func _open_roguelike_draft() -> void:
+	phase = "draft"
+	draft_picked = -1
+	draft_rerolled = [false, false, false]
+	draft_choices.clear()
+	var pool: Array[String] = []
+	for c in GameData.ROGUELIKE_CARDS:
+		pool.append(c["id"])
+	pool.shuffle()
+	for i in range(mini(3, pool.size())):
+		draft_choices.append(pool[i])
+	lbl_draft_title.text = "Manche %d remportée ! Choisissez 1 évolution (1 Roll par carte)" % round_num
+	_rebuild_draft_ui()
+	draft_overlay.visible = true
+
+func _rebuild_draft_ui() -> void:
+	for ch in draft_cards_box.get_children():
+		ch.queue_free()
+	for i in range(draft_choices.size()):
+		var card := _get_card_def(draft_choices[i])
+		var panel := _make_wood_panel()
+		panel.custom_minimum_size = Vector2(230, 210)
+		var vb := VBoxContainer.new()
+		vb.alignment = BoxContainer.ALIGNMENT_CENTER
+		panel.add_child(vb)
+
+		var cat := Label.new()
+		cat.text = card["cat"].to_upper()
+		cat.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cat.add_theme_color_override("font_color", Color(0.95, 0.78, 0.35))
+		vb.add_child(cat)
+
+		var title := Label.new()
+		title.text = card["name"]
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		title.add_theme_font_size_override("font_size", 17)
+		vb.add_child(title)
+
+		var desc := Label.new()
+		desc.text = card["desc"]
+		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		desc.custom_minimum_size = Vector2(195, 70)
+		vb.add_child(desc)
+
+		var hb := HBoxContainer.new()
+		hb.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb.add_child(hb)
+
+		var btn_pick := Button.new()
+		btn_pick.text = "Choisi" if draft_picked == i else "Choisir"
+		btn_pick.disabled = draft_picked != -1
+		var idx := i
+		btn_pick.pressed.connect(func():
+			draft_picked = idx
+			_apply_relic(draft_choices[idx])
+			_rebuild_draft_ui()
+		)
+		hb.add_child(btn_pick)
+
+		var btn_roll := Button.new()
+		btn_roll.text = "Roll (%d)" % (0 if draft_rerolled[i] else 1)
+		btn_roll.disabled = draft_picked != -1 or draft_rerolled[i]
+		btn_roll.pressed.connect(func():
+			var cands: Array[String] = []
+			for c in GameData.ROGUELIKE_CARDS:
+				if not draft_choices.has(c["id"]):
+					cands.append(c["id"])
+			if cands.size() > 0:
+				draft_choices[idx] = cands[randi() % cands.size()]
+				draft_rerolled[idx] = true
+				_rebuild_draft_ui()
+		)
+		hb.add_child(btn_roll)
+		draft_cards_box.add_child(panel)
+
+	btn_next_round.disabled = draft_picked == -1
+
+func _apply_relic(card_id: String) -> void:
+	active_relics.append(card_id)
+	var card := _get_card_def(card_id)
+	var m: Dictionary = card.get("mod", {})
+	if m.has("instant_gold"):
+		gold += float(m["instant_gold"])
+	if m.has("spawn"):
+		_spawn_regiment(m["spawn"], Vector3(24.0, 0, 38.0), "attack")
+
+# --- ENTRÉES SOURIS & CLAVIER (Sélection, Clic droit Ordres + Shift File, Clic droit glissé 360°) ---
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed:
+		match event.keycode:
+			KEY_1: _set_selected_stance("attack")
+			KEY_2: _set_selected_stance("defend")
+			KEY_3: _set_selected_stance("retreat")
+			KEY_C: rts_cam.reset_view()
+			KEY_TAB: _set_role("steward" if active_role == "commander" else "commander")
+			KEY_SPACE: paused = not paused
+
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			rts_cam.zoom_by(1.0)
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			rts_cam.zoom_by(-1.0)
+		elif mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				if pending_support != "":
+					_trigger_support_at(rts_cam.screen_to_ground(mb.position, world))
+					return
+				left_drag_start = mb.position
+				left_dragging = true
+				overlay_2d.is_dragging = true
+				overlay_2d.drag_rect = Rect2(mb.position, Vector2.ZERO)
+			else:
+				if left_dragging:
+					left_dragging = false
+					overlay_2d.is_dragging = false
+					_finish_left_selection(left_drag_start, mb.position, mb.shift_pressed)
+		elif mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed:
+				pending_support = ""
+				right_drag_start = mb.position
+				right_dragging = true
+				right_moved = false
+			else:
+				if right_dragging:
+					right_dragging = false
+					if not right_moved:
+						_issue_right_click_order(mb.position, mb.shift_pressed)
+
+	elif event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		if left_dragging:
+			var tl := Vector2(minf(left_drag_start.x, mm.position.x), minf(left_drag_start.y, mm.position.y))
+			var sz := (mm.position - left_drag_start).abs()
+			overlay_2d.drag_rect = Rect2(tl, sz)
+		if right_dragging:
+			if mm.position.distance_to(right_drag_start) > 8.0:
+				right_moved = true
+			if right_moved:
+				rts_cam.rotate_by_drag(mm.relative)
+
+func _finish_left_selection(p1: Vector2, p2: Vector2, shift: bool) -> void:
+	var box := Rect2(Vector2(minf(p1.x, p2.x), minf(p1.y, p2.y)), (p2 - p1).abs())
+	inspected_enemy = null
+	if not shift:
+		for r in regiments:
+			r.set_selected(false)
+
+	if box.size.length() < 10.0:
+		var gpos := rts_cam.screen_to_ground(p2, world)
+		var best_ally: Regiment3D = null
+		var best_d := 4.0
+		for r in regiments:
+			if r.alive and r.team == "ally":
+				var d := r.position.distance_to(gpos)
+				if d < best_d:
+					best_d = d
+					best_ally = r
+		if best_ally:
+			best_ally.set_selected(true)
+		else:
+			# Inspection en lecture seule d'une unité ennemie au clic gauche !
+			var best_e: Regiment3D = null
+			var best_ed := 4.5
+			for r in regiments:
+				if r.alive and r.team == "enemy" and r.visible:
+					var d := r.position.distance_to(gpos)
+					if d < best_ed:
+						best_ed = d
+						best_e = r
+			inspected_enemy = best_e
+	else:
+		var cam := rts_cam.camera
+		for r in regiments:
+			if not r.alive or r.team != "ally":
+				continue
+			if cam.is_position_behind(r.position):
+				continue
+			var sp := cam.unproject_position(r.position)
+			if box.has_point(sp):
+				r.set_selected(true)
+	_refresh_hud()
+
+func _issue_right_click_order(screen_pos: Vector2, append_queue: bool) -> void:
+	var sel := _get_selected_allies()
+	if sel.is_empty():
+		return
+	var dest := rts_cam.screen_to_ground(screen_pos, world)
+	for i in range(sel.size()):
+		var ang := (float(i) / maxf(1.0, float(sel.size()))) * TAU
+		var spread := 0.0 if sel.size() == 1 else 3.2
+		var off := Vector3(cos(ang) * spread, 0.0, sin(ang) * spread)
+		sel[i].issue_move(dest + off, world, append_queue)
+
+func _trigger_support_at(pos: Vector3) -> void:
+	var sid := pending_support
+	pending_support = ""
+	if support_cds.get(sid, 1.0) > 0.0:
+		return
+	support_cds[sid] = 150.0 # Recharge 2m30 !
+	if sid == "volley":
+		_apply_splash(pos, 9.0, 95.0, "ally")
+		_show_banner("Volée de Flèches déclenchée !", 2.4)
+	elif sid == "dragon":
+		_apply_splash(pos, 11.0, 140.0, "ally")
+		_spawn_fire_zone(pos, 8.5, "ally", 22.0, 6.0)
+		world.burn_forest_at(pos, 9.0)
+		_show_banner("SOUFFLE DE DRAGON !", 2.8)
+	elif sid == "horn":
+		for r in regiments:
+			if r.alive and r.team == "ally" and r.position.distance_to(pos) <= 13.0:
+				r.rally_buff_timer = 8.0
+				r.heal_and_revive(80.0)
+		_show_banner("Cor de Ralliement ! Troupes soignées & boostées !", 2.5)
+	_refresh_hud()
+
+# --- HELPERS STATS ---
+func _get_selected_allies() -> Array[Regiment3D]:
+	var out: Array[Regiment3D] = []
+	for r in regiments:
+		if r.alive and r.team == "ally" and r.selected:
+			out.append(r)
+	return out
+
+func _set_selected_stance(st: String) -> void:
+	for r in _get_selected_allies():
+		r.stance = st
+	_refresh_hud()
+
+func _get_gold_per_sec() -> float:
+	var rate := 3.0 + _relic_sum("gold_per_sec")
+	for b in domain_buildings:
+		var def := _get_domain_def(b["type_id"])
+		rate += float(def.get("gold_per_sec", 0.0))
+	for cp in world.capture_points:
+		if cp["owner"] == "ally":
+			rate += 1.2
+	return rate
+
+func _get_eff_range(r: Regiment3D) -> float:
+	var base := float(r.def.get("range", 2.4))
+	if r.team == "ally":
+		if r.type_id == "archer" and unlocked_passives.has("arc_barbed"):
+			base *= 1.18
+		if r.type_id == "pikeman" and unlocked_passives.has("pik_longpikes"):
+			base *= 1.30
+		if r.type_id == "archer":
+			base *= (1.0 + _relic_sum("archer_range"))
+	var elev := world.get_elevation_level(r.position.x, r.position.z)
+	if elev > 0:
+		base *= (1.0 + elev * 0.30)
+	return base
+
+func _get_eff_damage(r: Regiment3D) -> float:
+	var dmg := float(r.def.get("damage", 15.0))
+	if r.stance == "attack":
+		dmg *= 1.15
+	if r.rally_buff_timer > 0.0:
+		dmg *= 1.25
+	if r.cohesion_bonus and r.type_id != "archer":
+		dmg *= 1.15
+	if r.team == "ally":
+		dmg *= (1.0 + _relic_sum("all_dmg"))
+		if r.type_id == "infantry" and unlocked_passives.has("inf_tempered"):
+			dmg *= 1.28
+		if r.type_id == "archer" and unlocked_passives.has("arc_barbed"):
+			dmg *= 1.25
+		if r.type_id == "knight" and unlocked_passives.has("kni_charge"):
+			dmg *= 1.30
+		if r.type_id == "mage" and unlocked_passives.has("mag_arcanecore"):
+			dmg *= 1.30
+		if r.type_id == "witcher" and unlocked_passives.has("wit_elixirs"):
+			dmg *= 1.30
+		if r.type_id == "archer":
+			dmg *= (1.0 + _relic_sum("archer_dmg"))
+		elif r.type_id == "knight":
+			dmg *= (1.0 + _relic_sum("knight_dmg"))
+		elif r.type_id == "infantry" or r.type_id == "pikeman":
+			dmg *= (1.0 + _relic_sum("inf_dmg"))
+		elif r.type_id == "mage":
+			dmg *= (1.0 + _relic_sum("mage_dmg"))
+	return dmg
+
+func _get_eff_speed(r: Regiment3D) -> float:
+	var spd := float(r.def.get("speed", 6.0))
+	if r.stance == "retreat":
+		spd *= 1.28
+	if r.team == "ally":
+		if r.type_id == "knight" and unlocked_passives.has("kni_charge"):
+			spd *= 1.18
+		if r.type_id == "witcher" and unlocked_passives.has("wit_elixirs"):
+			spd *= 1.20
+	return spd
+
+func _has_any_passive(type_id: String) -> bool:
+	for p in GameData.PASSIVES.get(type_id, []):
+		if unlocked_passives.has(p["id"]):
+			return true
+	return false
+
+func _relic_sum(key: String) -> float:
+	var s := 0.0
+	for cid in active_relics:
+		var c := _get_card_def(cid)
+		s += float(c.get("mod", {}).get(key, 0.0))
+	return s
+
+func _get_card_def(cid: String) -> Dictionary:
+	for c in GameData.ROGUELIKE_CARDS:
+		if c["id"] == cid:
+			return c
+	return {}
+
+func _get_domain_def(bid: String) -> Dictionary:
+	for d in GameData.DOMAIN_BUILDINGS:
+		if d["id"] == bid:
+			return d
+	return {}
+
+func _clear_fx() -> void:
+	for p in projectiles:
+		if is_instance_valid(p["node"]):
+			p["node"].queue_free()
+	projectiles.clear()
+	for f in fire_zones:
+		if is_instance_valid(f["node"]):
+			f["node"].queue_free()
+	fire_zones.clear()
+
+func _show_banner(txt: String, dur: float = 3.0) -> void:
+	lbl_banner.text = txt
+	lbl_banner.visible = true
+	banner_timer = dur
+
+# --- CONSTRUCTION DU HUD MÉDIÉVAL GODOT 4 ---
+func _make_wood_panel() -> PanelContainer:
+	var p := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.14, 0.10, 0.07, 0.94)
+	sb.border_color = Color(0.76, 0.58, 0.25)
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(6)
+	sb.set_content_margin_all(10)
+	p.add_theme_stylebox_override("panel", sb)
+	return p
+
+func _build_ui() -> void:
+	var canvas := CanvasLayer.new()
+	add_child(canvas)
+
+	overlay_2d = Overlay2D.new()
+	overlay_2d.main_ref = self
+	canvas.add_child(overlay_2d)
+
+	# 1. Barre supérieure épurée
+	var top_bar := _make_wood_panel()
+	top_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top_bar.offset_bottom = 58
+	canvas.add_child(top_bar)
+
+	var top_hb := HBoxContainer.new()
+	top_hb.add_theme_constant_override("separation", 16)
+	top_bar.add_child(top_hb)
+
+	lbl_round = Label.new()
+	lbl_round.add_theme_font_size_override("font_size", 16)
+	lbl_round.add_theme_color_override("font_color", Color(0.98, 0.86, 0.48))
+	top_hb.add_child(lbl_round)
+
+	btn_cmd_tab = Button.new()
+	btn_cmd_tab.text = "Commandant"
+	btn_cmd_tab.pressed.connect(func(): _set_role("commander"))
+	top_hb.add_child(btn_cmd_tab)
+
+	btn_stw_tab = Button.new()
+	btn_stw_tab.text = "Intendant (Domaine)"
+	btn_stw_tab.pressed.connect(func(): _set_role("steward"))
+	top_hb.add_child(btn_stw_tab)
+
+	var gold_vb := VBoxContainer.new()
+	lbl_gold = Label.new()
+	lbl_gold.add_theme_color_override("font_color", Color(1.0, 0.85, 0.30))
+	lbl_gold_rate = Label.new()
+	lbl_gold_rate.add_theme_font_size_override("font_size", 11)
+	gold_vb.add_child(lbl_gold)
+	gold_vb.add_child(lbl_gold_rate)
+	top_hb.add_child(gold_vb)
+
+	lbl_units = Label.new()
+	lbl_units.add_theme_color_override("font_color", Color(0.45, 0.78, 1.0))
+	top_hb.add_child(lbl_units)
+
+	lbl_ambiance = Label.new()
+	top_hb.add_child(lbl_ambiance)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_hb.add_child(spacer)
+
+	var btn_gear := Button.new()
+	btn_gear.text = "Paramètres"
+	btn_gear.pressed.connect(func(): settings_menu.visible = not settings_menu.visible)
+	top_hb.add_child(btn_gear)
+
+	# Menu déroulant Paramètres
+	settings_menu = _make_wood_panel()
+	settings_menu.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	settings_menu.offset_left = -210
+	settings_menu.offset_top = 64
+	settings_menu.offset_right = -12
+	settings_menu.offset_bottom = 170
+	settings_menu.visible = false
+	canvas.add_child(settings_menu)
+
+	var sm_vb := VBoxContainer.new()
+	settings_menu.add_child(sm_vb)
+	var b_pause := Button.new()
+	b_pause.text = "Pause / Reprendre [Espace]"
+	b_pause.pressed.connect(func():
+		paused = not paused
+		settings_menu.visible = false
+	)
+	sm_vb.add_child(b_pause)
+	var b_reset := Button.new()
+	b_reset.text = "Recommencer la partie"
+	b_reset.pressed.connect(func():
+		settings_menu.visible = false
+		_start_new_game()
+	)
+	sm_vb.add_child(b_reset)
+
+	# 2. Barre de Phase de Déploiement (30s)
+	deploy_bar = _make_wood_panel()
+	deploy_bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	deploy_bar.offset_left = -310
+	deploy_bar.offset_right = 310
+	deploy_bar.offset_top = 66
+	deploy_bar.offset_bottom = 114
+	canvas.add_child(deploy_bar)
+	var db_hb := HBoxContainer.new()
+	db_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	deploy_bar.add_child(db_hb)
+	lbl_deploy = Label.new()
+	lbl_deploy.add_theme_color_override("font_color", Color(1.0, 0.9, 0.55))
+	db_hb.add_child(lbl_deploy)
+	var btn_go := Button.new()
+	btn_go.text = "Lancer la bataille"
+	btn_go.pressed.connect(_launch_combat)
+	db_hb.add_child(btn_go)
+
+	# 3. Bannière d'annonces
+	lbl_banner = Label.new()
+	lbl_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	lbl_banner.offset_left = -340
+	lbl_banner.offset_right = 340
+	lbl_banner.offset_top = 122
+	lbl_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_banner.add_theme_color_override("font_color", Color(1.0, 0.92, 0.55))
+	lbl_banner.add_theme_font_size_override("font_size", 16)
+	canvas.add_child(lbl_banner)
+
+	# 4. Bloc Commandant unifié en bas à droite (Portrait / Stats / Passifs / Postures)
+	dock_commander = _make_wood_panel()
+	dock_commander.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	dock_commander.offset_left = -450
+	dock_commander.offset_top = -196
+	dock_commander.offset_right = -12
+	dock_commander.offset_bottom = -12
+	canvas.add_child(dock_commander)
+
+	var cmd_vb := VBoxContainer.new()
+	dock_commander.add_child(cmd_vb)
+	lbl_sel_name = Label.new()
+	lbl_sel_name.add_theme_font_size_override("font_size", 15)
+	lbl_sel_name.add_theme_color_override("font_color", Color(1.0, 0.88, 0.50))
+	cmd_vb.add_child(lbl_sel_name)
+
+	lbl_sel_stats = Label.new()
+	lbl_sel_stats.add_theme_font_size_override("font_size", 12)
+	cmd_vb.add_child(lbl_sel_stats)
+
+	passives_box = HBoxContainer.new()
+	cmd_vb.add_child(passives_box)
+
+	var st_hb := HBoxContainer.new()
+	cmd_vb.add_child(st_hb)
+	for pair in [["attack", "Attaque [1]"], ["defend", "Défense [2]"], ["retreat", "Repli [3]"]]:
+		var sb := Button.new()
+		sb.text = pair[1]
+		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var st_id: String = pair[0]
+		sb.pressed.connect(func(): _set_selected_stance(st_id))
+		st_hb.add_child(sb)
+		stance_btns[st_id] = sb
+
+	# 5. Panneau Intendant (Domaine + Pause/Reprise AoE + Soutiens 2m30)
+	dock_steward = _make_wood_panel()
+	dock_steward.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	dock_steward.offset_left = 12
+	dock_steward.offset_right = -12
+	dock_steward.offset_top = -210
+	dock_steward.offset_bottom = -12
+	dock_steward.visible = false
+	canvas.add_child(dock_steward)
+
+	var stw_hb := HBoxContainer.new()
+	stw_hb.add_theme_constant_override("separation", 14)
+	dock_steward.add_child(stw_hb)
+
+	var left_vb := VBoxContainer.new()
+	left_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stw_hb.add_child(left_vb)
+
+	var title_build := Label.new()
+	title_build.text = "DOMAINE — Construire (Recrutement démarre en PAUSE)"
+	title_build.add_theme_color_override("font_color", Color(1.0, 0.86, 0.45))
+	left_vb.add_child(title_build)
+
+	steward_build_btns = HBoxContainer.new()
+	left_vb.add_child(steward_build_btns)
+	for bdef in GameData.DOMAIN_BUILDINGS:
+		var bb := Button.new()
+		bb.text = "%s (%d Or)" % [bdef["name"], bdef["cost"]]
+		bb.tooltip_text = bdef["desc"]
+		var bid: String = bdef["id"]
+		bb.pressed.connect(func(): _buy_domain_building(bid))
+		steward_build_btns.add_child(bb)
+
+	var prod_hdr := HBoxContainer.new()
+	left_vb.add_child(prod_hdr)
+	btn_toggle_all_prod = Button.new()
+	btn_toggle_all_prod.text = "Lancer tout le recrutement"
+	btn_toggle_all_prod.pressed.connect(_toggle_all_production)
+	prod_hdr.add_child(btn_toggle_all_prod)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_vb.add_child(scroll)
+	steward_bld_list = VBoxContainer.new()
+	scroll.add_child(steward_bld_list)
+
+	var right_vb := VBoxContainer.new()
+	right_vb.custom_minimum_size = Vector2(260, 0)
+	stw_hb.add_child(right_vb)
+	var sup_title := Label.new()
+	sup_title.text = "SOUTIENS (Recharge 2m30)"
+	sup_title.add_theme_color_override("font_color", Color(0.82, 0.68, 1.0))
+	right_vb.add_child(sup_title)
+	for sp in [["volley", "Volée de Flèches"], ["dragon", "Souffle de Dragon"], ["horn", "Cor de Ralliement"]]:
+		var sbtn := Button.new()
+		sbtn.text = sp[1]
+		var sid: String = sp[0]
+		sbtn.pressed.connect(func():
+			pending_support = sid
+			_show_banner("Cliquez gauche sur la carte 3D pour lancer : %s" % sp[1], 3.0)
+		)
+		right_vb.add_child(sbtn)
+		support_btns[sid] = sbtn
+
+	# 6. Overlay Draft Roguelike PvE Infini
+	draft_overlay = ColorRect.new()
+	draft_overlay.color = Color(0.04, 0.03, 0.02, 0.84)
+	draft_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	draft_overlay.visible = false
+	canvas.add_child(draft_overlay)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	draft_overlay.add_child(center)
+	var dcard := _make_wood_panel()
+	center.add_child(dcard)
+	var dvb := VBoxContainer.new()
+	dvb.add_theme_constant_override("separation", 14)
+	dcard.add_child(dvb)
+	lbl_draft_title = Label.new()
+	lbl_draft_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_draft_title.add_theme_font_size_override("font_size", 20)
+	lbl_draft_title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.48))
+	dvb.add_child(lbl_draft_title)
+	draft_cards_box = HBoxContainer.new()
+	draft_cards_box.add_theme_constant_override("separation", 12)
+	dvb.add_child(draft_cards_box)
+	btn_next_round = Button.new()
+	btn_next_round.text = "Lancer la manche suivante ->"
+	btn_next_round.pressed.connect(func(): _begin_round(round_num + 1))
+	dvb.add_child(btn_next_round)
+
+func _set_role(r: String) -> void:
+	active_role = r
+	dock_commander.visible = r == "commander"
+	dock_steward.visible = r == "steward"
+	_refresh_hud()
+
+func _buy_domain_building(bid: String) -> void:
+	var def := _get_domain_def(bid)
+	if def.is_empty() or gold < float(def["cost"]):
+		return
+	gold -= float(def["cost"])
+	domain_buildings.append({
+		"id": next_bld_id,
+		"type_id": bid,
+		"progress": 0.0,
+		"paused": def["produces"] != "", # Démarre en PAUSE façon Age of Empires !
+	})
+	next_bld_id += 1
+	_show_banner("%s construit ! (Cliquez sur Lancer pour recruter)" % def["name"], 2.4)
+	_refresh_hud()
+
+func _toggle_all_production() -> void:
+	var any_active := false
+	for b in domain_buildings:
+		var def := _get_domain_def(b["type_id"])
+		if def["produces"] != "" and not b["paused"]:
+			any_active = true
+			break
+	for b in domain_buildings:
+		var def := _get_domain_def(b["type_id"])
+		if def["produces"] != "":
+			b["paused"] = any_active
+	_refresh_hud()
+
+func _refresh_hud() -> void:
+	lbl_round.text = "VALDORIA 3D  |  Manche %d ∞ (Record : %d)" % [round_num, best_round]
+	lbl_gold.text = "Or : %d" % int(gold)
+	lbl_gold_rate.text = "+%.1f / s" % _get_gold_per_sec()
+	lbl_units.text = "Unités : %d / %d" % [round_units_created, round_unit_cap]
+	lbl_ambiance.text = "Ambiance : " + ("Neige" if world.ambiance == "snow" else ("Nuit" if world.ambiance == "night" else "Clair"))
+	deploy_bar.visible = phase == "deployment"
+
+	# Bloc Commandant
+	var sel := _get_selected_allies()
+	if inspected_enemy and inspected_enemy.alive:
+		var st := inspected_enemy.get_stats()
+		lbl_sel_name.text = "[ENNEMI] %s (%d/%d) — %d / %d PV" % [inspected_enemy.def["name"], st["alive_count"], st["max_count"], int(st["hp"]), int(st["max_hp"])]
+		lbl_sel_stats.text = inspected_enemy.def["role"] + " (Inspection seule)"
+		for ch in passives_box.get_children():
+			ch.queue_free()
+		for k in stance_btns.keys():
+			stance_btns[k].disabled = true
+	elif sel.is_empty():
+		lbl_sel_name.text = "Aucune unité sélectionnée"
+		lbl_sel_stats.text = "Clic gauche : sélectionner | Clic droit : déplacer | Shift+Clic droit : file | Clic droit glissé : tourner 3D"
+		for ch in passives_box.get_children():
+			ch.queue_free()
+		for k in stance_btns.keys():
+			stance_btns[k].disabled = true
+	else:
+		var lead := sel[0]
+		var st := lead.get_stats()
+		var tag := " | REMPART" if lead.cohesion_bonus else ""
+		if lead.is_stealthed:
+			tag += " | FURTIF"
+		lbl_sel_name.text = "%s (%d/%d) — %d / %d PV%s" % [lead.def["name"], st["alive_count"], st["max_count"], int(st["hp"]), int(st["max_hp"]), tag]
+		lbl_sel_stats.text = "ATQ %d | Portée %.0fm | Vit %.1f | %s" % [int(_get_eff_damage(lead)), _get_eff_range(lead), _get_eff_speed(lead), lead.def["role"]]
+		for k in stance_btns.keys():
+			stance_btns[k].disabled = false
+		# Passifs de l'unité
+		for ch in passives_box.get_children():
+			ch.queue_free()
+		for p in GameData.PASSIVES.get(lead.type_id, []):
+			var btn := Button.new()
+			var unl := unlocked_passives.has(p["id"])
+			btn.text = "%s (%s)" % [p["name"], "Actif" if unl else "%d Or" % p["cost"]]
+			btn.tooltip_text = p["desc"]
+			btn.disabled = unl or gold < float(p["cost"])
+			var pid: String = p["id"]
+			var pcost: float = float(p["cost"])
+			var pname: String = p["name"]
+			btn.pressed.connect(func():
+				if gold >= pcost and not unlocked_passives.has(pid):
+					gold -= pcost
+					unlocked_passives[pid] = true
+					_show_banner("Passif débloqué : %s !" % pname, 2.5)
+					_refresh_hud()
+			)
+			passives_box.add_child(btn)
+
+	# Panneau Intendant
+	if dock_steward.visible:
+		for ch in steward_bld_list.get_children():
+			ch.queue_free()
+		var any_active := false
+		for b in domain_buildings:
+			var def := _get_domain_def(b["type_id"])
+			var row := HBoxContainer.new()
+			var lbl := Label.new()
+			if def["produces"] != "":
+				var st_txt := "EN PAUSE" if b["paused"] else "ACTIF (%d%%)" % int(100.0 * b["progress"] / maxf(1.0, float(def["interval"])))
+				if not b["paused"]:
+					any_active = true
+				lbl.text = "%s — %s" % [def["name"], st_txt]
+				row.add_child(lbl)
+				var b_tog := Button.new()
+				b_tog.text = "Lancer" if b["paused"] else "Pause"
+				var bref := b
+				b_tog.pressed.connect(func():
+					bref["paused"] = not bref["paused"]
+					_refresh_hud()
+				)
+				row.add_child(b_tog)
+			else:
+				lbl.text = "%s (+%.1f Or/s)" % [def["name"], def["gold_per_sec"]]
+				row.add_child(lbl)
+			steward_bld_list.add_child(row)
+		btn_toggle_all_prod.text = "Tout mettre en pause" if any_active else "Lancer tout le recrutement"
+
+		for sid in support_btns.keys():
+			var cd: float = support_cds[sid]
+			support_btns[sid].disabled = cd > 0.0
+			var base_name := "Volée de Flèches" if sid == "volley" else ("Souffle de Dragon" if sid == "dragon" else "Cor de Ralliement")
+			support_btns[sid].text = "%s (%ds)" % [base_name, ceili(cd)] if cd > 0.0 else base_name
