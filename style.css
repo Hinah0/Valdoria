@@ -6,18 +6,18 @@
 }
 
 :root {
-  --bg-dark: #16181f;
-  --panel-bg: #222530;
-  --panel-border: #3c4254;
-  --panel-highlight: #535b73;
-  --text-main: #f0ece2;
-  --text-muted: #a6adbe;
-  --gold: #f0c04a;
-  --ally: #53a8ff;
-  --enemy: #ff5b5b;
-  --attack: #d94c4c;
-  --defend: #3f88d6;
-  --retreat: #3ba56c;
+  --bg-dark: #14100d;
+  --panel-bg: #221b15;
+  --panel-border: #6e522d;
+  --panel-highlight: #a67c3e;
+  --text-main: #f5ebd6;
+  --text-muted: #bba98c;
+  --gold: #e6b84c;
+  --ally: #60a5fa;
+  --enemy: #f87171;
+  --attack: #b91c1c;
+  --defend: #1d4ed8;
+  --retreat: #15803d;
   --arcane: #a78bfa;
 }
 
@@ -27,7 +27,7 @@ html, body {
   overflow: hidden;
   background: var(--bg-dark);
   color: var(--text-main);
-  font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+  font-family: "Palatino Linotype", "Book Antiqua", Georgia, serif;
 }
 
 #game-shell {
@@ -37,11 +37,12 @@ html, body {
   height: 100vh;
 }
 
-/* Barre supérieure */
+/* Barre supérieure — Pierre & Bronze Médiéval */
 #top-bar {
-  height: 54px;
-  background: linear-gradient(180deg, #272b38 0%, #1c1f29 100%);
-  border-bottom: 2px solid var(--panel-border);
+  height: 56px;
+  background: linear-gradient(180deg, #302419 0%, #1c150f 100%);
+  border-bottom: 2px solid var(--gold);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.65);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -58,13 +59,14 @@ html, body {
 
 .brand-crest {
   font-size: 20px;
-  background: #2f3546;
+  background: radial-gradient(circle, #4a3520 0%, #24190e 100%);
   border: 2px solid var(--gold);
   border-radius: 6px;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   display: grid;
   place-items: center;
+  box-shadow: inset 0 0 6px rgba(230, 184, 76, 0.35);
 }
 
 .brand-title {
@@ -313,11 +315,12 @@ html, body {
 .role-box-item strong { display: block; color: var(--gold); margin-bottom: 2px; }
 .switch-objective { color: #fff4d2 !important; font-weight: 600; }
 
-/* Barres inférieures */
+/* Barres inférieures — Bois & Or ciselé */
 .bottom-bar {
-  height: 172px;
-  background: linear-gradient(180deg, #1d202a 0%, #15171f 100%);
-  border-top: 2px solid var(--panel-border);
+  height: 176px;
+  background: linear-gradient(180deg, #291f16 0%, #17110c 100%);
+  border-top: 2px solid var(--gold);
+  box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.65);
   display: grid;
   gap: 9px;
   padding: 8px 12px;
@@ -333,9 +336,10 @@ html, body {
 }
 
 .panel {
-  background: var(--panel-bg);
-  border: 1px solid var(--panel-border);
-  border-radius: 7px;
+  background: linear-gradient(180deg, #271e17 0%, #1c1510 100%);
+  border: 2px solid var(--panel-border);
+  box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.55);
+  border-radius: 6px;
   padding: 7px 10px;
   display: flex;
   flex-direction: column;
@@ -680,16 +684,37 @@ html, body {
 }
 
 .portrait-frame {
-  width: 74px;
-  background: radial-gradient(circle at 50% 35%, #2f3852 0%, #151822 100%);
-  border: 2px solid var(--gold);
-  border-radius: 7px;
+  width: 78px;
+  background: radial-gradient(circle at 50% 35%, #473624 0%, #1a120b 100%);
+  border: 3px double var(--gold);
+  box-shadow: 0 0 10px rgba(230, 184, 76, 0.3), inset 0 0 10px rgba(0, 0, 0, 0.7);
+  border-radius: 6px;
   padding: 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
   flex-shrink: 0;
+}
+
+.deploy-bar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: linear-gradient(180deg, rgba(46, 33, 20, 0.96) 0%, rgba(24, 17, 11, 0.96) 100%);
+  border: 2px solid var(--gold);
+  border-radius: 8px;
+  padding: 7px 16px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  z-index: 15;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.7);
+  font-size: 13px;
+  font-weight: 700;
+  color: #fde68a;
+  white-space: nowrap;
 }
 
 #unit-portrait {

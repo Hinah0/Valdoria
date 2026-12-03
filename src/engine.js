@@ -61,7 +61,8 @@ window.GameEngine = (function () {
     gameMode: 'coop', // 'coop' | 'pvp'
     round: 1,
     maxRounds: 3,
-    phase: 'playing', // 'playing' | 'round_transition' | 'victory' | 'defeat'
+    phase: 'deployment', // 'deployment' | 'playing' | 'round_transition' | 'victory' | 'defeat'
+    deployTimer: 30,
     commanderPlayer: 1,
     stewardPlayer: 2,
     activeViewRole: 'commander',
@@ -296,6 +297,7 @@ window.GameEngine = (function () {
       selected: false,
       path: [],
       targetRegimentId: null,
+      targetBuildingId: null,
       rallyBuffTimer: 0,
       morale: 100,
       routed: false,
@@ -337,7 +339,8 @@ window.GameEngine = (function () {
     state.paused = false;
     state.time = 0;
     state.round = 1;
-    state.phase = 'playing';
+    state.phase = 'deployment';
+    state.deployTimer = 30;
     state.commanderPlayer = 1;
     state.stewardPlayer = 2;
     state.activeViewRole = 'commander';
@@ -360,6 +363,7 @@ window.GameEngine = (function () {
     state.outcome = null;
 
     initCapturePoints();
+    window.GameMap.resetBuildingsHp();
 
     const T = window.GameMap.TILE;
     state.rallyPoint = { x: 24 * T, y: 21 * T };
@@ -375,58 +379,76 @@ window.GameEngine = (function () {
     spawnRoundEnemies(1);
     window.GameMap.updateFogOfWar(state.regiments, state.activeStrikes, state.capturePoints);
     const modeLabel = state.gameMode === 'pvp' ? 'Mode PvP Escarmouche' : 'Manche 1 / 3';
-    showBanner(`${modeLabel} — Capturez les points stratégiques et tenez les ponts !`, 4.0);
+    showBanner(`⏳ ${modeLabel} — Phase de déploiement (30s) : placez vos troupes et bâtiments !`, 4.5);
   }
 
-  // Choisit dynamiquement le pont le moins défendu par les alliés (IA plus maligne !)
-  function pickSmartBridgeTargetY() {
+  // Lance le combat (fin de la phase de déploiement de 30s) et active l'IA de prise de position !
+  function launchCombatFromDeployment() {
+    if (state.phase !== 'deployment') return;
+    state.phase = 'playing';
+    state.deployTimer = 0;
+    assignEnemyPositioningAI();
+    if (window.SoundFX) window.SoundFX.playSupport('rally_horn');
+    showBanner(`⚔️ Manche ${state.round} / ${state.maxRounds} — L'ennemi passe à l'offensive !`, 3.5);
+  }
+
+  // Stratégie IA de prise de position : archers sur collines, escouade sur Points Stratégiques, assaut coordonné !
+  function assignEnemyPositioningAI() {
     const T = window.GameMap.TILE;
-    const bridges = [
-      { y: 11.5 * T, defenders: 0 },
-      { y: 21 * T, defenders: 0 },
-      { y: 33.5 * T, defenders: 0 },
+    const flankY = pickSmartBridgeTargetY();
+    const enemies = state.regiments.filter((r) => r.alive && r.team === 'enemy');
+    const hillSpots = [
+      { x: 46 * T, y: 18 * T }, // Colline centrale Est
+      { x: 47 * T, y: 33 * T }, // Colline Sud-Est
+      { x: 48 * T, y: 6.5 * T }, // Colline Nord-Est
     ];
-    for (const reg of state.regiments) {
-      if (!reg.alive || reg.team !== 'ally') continue;
-      for (const b of bridges) {
-        if (Math.abs(reg.y - b.y) < 110) b.defenders++;
+    let hillIdx = 0;
+    let capturerAssigned = 0;
+
+    for (const reg of enemies) {
+      if (reg.typeId === 'orc_archer') {
+        // Les archers ennemis prennent systématiquement les hauteurs dominantes !
+        const spot = hillSpots[hillIdx % hillSpots.length];
+        hillIdx++;
+        reg.stance = 'defend';
+        issueMoveOrder(reg, spot.x, spot.y, true);
+      } else if (reg.typeId === 'orc_infantry' && capturerAssigned < 2) {
+        // Envoie des escouades prendre l'Autel Arcanique puis la Mine Avancée Sud !
+        const targetCp = state.capturePoints[capturerAssigned === 0 ? 1 : 2];
+        capturerAssigned++;
+        reg.stance = 'attack';
+        if (targetCp) issueMoveOrder(reg, targetCp.x, targetCp.y, true);
+      } else if (reg.def.isBoss || reg.typeId === 'troll') {
+        // Boss et Trolls foncent vers le pont le moins défendu ou le pont central
+        reg.stance = 'attack';
+        issueMoveOrder(reg, 25 * T, reg.def.isBoss ? 21 * T : flankY, true);
+      } else {
+        reg.stance = 'attack';
+        issueMoveOrder(reg, 26 * T, flankY, true);
       }
     }
-    bridges.sort((a, b) => a.defenders - b.defenders);
-    return bridges[0].y;
   }
 
   function spawnRoundEnemies(roundNum) {
     const T = window.GameMap.TILE;
     state.round = roundNum;
-    const flankY = pickSmartBridgeTargetY();
 
     if (roundNum === 1) {
-      const r1 = createRegiment('orc_infantry', 52 * T, 21 * T, 'attack');
-      const r2 = createRegiment('orc_archer', 46 * T, 18 * T, 'defend');
-      const r3 = createRegiment('orc_infantry', 50 * T, flankY, 'attack');
-      issueMoveOrder(r1, 29 * T, 21 * T, true);
-      issueMoveOrder(r3, 27 * T, flankY, true);
+      createRegiment('orc_infantry', 56 * T, 20 * T, 'defend');
+      createRegiment('orc_archer', 55 * T, 17 * T, 'defend');
+      createRegiment('orc_infantry', 56 * T, 31 * T, 'defend');
     } else if (roundNum === 2) {
-      const r1 = createRegiment('orc_infantry', 57 * T, 20.5 * T, 'attack');
-      const r2 = createRegiment('orc_archer', 46 * T, 18 * T, 'defend');
-      const r3 = createRegiment('troll', 55 * T, 21.5 * T, 'attack');
-      const r4 = createRegiment('orc_infantry', 56 * T, flankY, 'attack');
-      const r5 = createRegiment('orc_archer', 48 * T, 33 * T, 'defend');
-      issueMoveOrder(r1, 24 * T, 21 * T, true);
-      issueMoveOrder(r3, 25 * T, 21.5 * T, true);
-      issueMoveOrder(r4, 24 * T, flankY, true);
+      createRegiment('orc_infantry', 57 * T, 20.5 * T, 'defend');
+      createRegiment('orc_archer', 55 * T, 17 * T, 'defend');
+      createRegiment('troll', 56 * T, 21.5 * T, 'defend');
+      createRegiment('orc_infantry', 56 * T, 32 * T, 'defend');
+      createRegiment('orc_archer', 55 * T, 33 * T, 'defend');
     } else if (roundNum === 3) {
-      // MANCHE 3 : BOSS SEIGNEUR DE GUERRE + ESCORTE NOCTURNE !
-      const boss = createRegiment('warlord_boss', 58 * T, 21 * T, 'attack');
-      const r1 = createRegiment('orc_infantry', 57 * T, 11.5 * T, 'attack');
-      const r2 = createRegiment('troll', 56 * T, flankY, 'attack');
-      const r3 = createRegiment('orc_infantry', 58 * T, 22.5 * T, 'attack');
-      const r4 = createRegiment('orc_archer', 46 * T, 18 * T, 'defend');
-      issueMoveOrder(boss, 24 * T, 21 * T, true);
-      issueMoveOrder(r1, 24 * T, 11.5 * T, true);
-      issueMoveOrder(r2, 24 * T, flankY, true);
-      issueMoveOrder(r3, 24 * T, 22 * T, true);
+      createRegiment('warlord_boss', 59 * T, 21 * T, 'defend');
+      createRegiment('orc_infantry', 57 * T, 12 * T, 'defend');
+      createRegiment('troll', 57 * T, 32 * T, 'defend');
+      createRegiment('orc_infantry', 58 * T, 22.5 * T, 'defend');
+      createRegiment('orc_archer', 55 * T, 18 * T, 'defend');
     }
   }
 
@@ -460,12 +482,30 @@ window.GameEngine = (function () {
     saveGame(true); // Sauvegarde automatique entre chaque manche
   }
 
+  function pickSmartBridgeTargetY() {
+    const T = window.GameMap.TILE;
+    const bridges = [
+      { y: 11.5 * T, defenders: 0 },
+      { y: 21 * T, defenders: 0 },
+      { y: 33.5 * T, defenders: 0 },
+    ];
+    for (const reg of state.regiments) {
+      if (!reg.alive || reg.team !== 'ally') continue;
+      for (const b of bridges) {
+        if (Math.abs(reg.y - b.y) < 110) b.defenders++;
+      }
+    }
+    bridges.sort((a, b) => a.defenders - b.defenders);
+    return bridges[0].y;
+  }
+
   function startNextRoundAfterSwitch() {
     if (state.phase !== 'round_transition') return;
-    state.phase = 'playing';
+    state.phase = 'deployment';
+    state.deployTimer = 30;
     spawnRoundEnemies(state.round);
     showBanner(
-      `Manche ${state.round} / ${state.maxRounds} — SWITCH ! J${state.commanderPlayer} Commandant • J${state.stewardPlayer} Intendant`,
+      `⏳ Manche ${state.round} / ${state.maxRounds} — Déploiement (30s) • J${state.commanderPlayer} Commandant / J${state.stewardPlayer} Intendant`,
       4.5
     );
   }
@@ -512,6 +552,7 @@ window.GameEngine = (function () {
     if (!reg || !reg.alive) return;
     if (reg.garrisonId) ungarrisonRegiment(reg);
     reg.targetRegimentId = null;
+    reg.targetBuildingId = null;
     reg.path = window.GameMap.findPath(reg.x, reg.y, wx, wy);
     if (!silent && reg.team === 'ally') {
       state.effects.push({
@@ -522,6 +563,64 @@ window.GameEngine = (function () {
         timer: 0.65,
         maxTimer: 0.65,
       });
+    }
+  }
+
+  function issueAttackBuildingOrder(reg, building) {
+    if (!reg || !reg.alive || !building || building.destroyed) return;
+    if (reg.garrisonId) ungarrisonRegiment(reg);
+    reg.stance = 'attack';
+    reg.targetRegimentId = null;
+    reg.targetBuildingId = building.id;
+    const T = window.GameMap.TILE;
+    const bx = (building.tx + building.w / 2) * T;
+    const by = (building.ty + building.h / 2) * T;
+    reg.path = window.GameMap.findPath(reg.x, reg.y, bx, by);
+    state.effects.push({ type: 'move_marker', x: bx, y: by, color: '#f97316', timer: 0.65, maxTimer: 0.65 });
+  }
+
+  // Inflige des dégâts à un bâtiment (siège/feu ×2.4) + 40% traverse vers la garnison !
+  function damageBuilding(building, rawDamage, isSiegeOrFire = false) {
+    if (!building || building.destroyed) return;
+    const mult = isSiegeOrFire ? 2.4 : 1.0;
+    const dmg = Math.max(2, rawDamage * mult);
+    building.hp = Math.max(0, building.hp - dmg);
+    const T = window.GameMap.TILE;
+    const bx = (building.tx + building.w / 2) * T;
+    const by = (building.ty + building.h / 2) * T;
+
+    // 40% des dégâts frappent les unités retranchées à l'intérieur !
+    const garrison = state.regiments.find((r) => r.alive && r.garrisonId === building.id);
+    if (garrison) {
+      const living = garrison.soldiers.filter((s) => s.alive);
+      if (living.length > 0) {
+        const victim = living[Math.floor(Math.random() * living.length)];
+        applyDamage(victim, garrison, rawDamage * 0.45, { isFire: isSiegeOrFire, isSiege: isSiegeOrFire });
+      }
+    }
+
+    if (building.hp <= 0) {
+      building.destroyed = true;
+      // Ouvre le passage sur les ruines
+      for (let dy = 0; dy < building.h; dy++) {
+        for (let dx = 0; dx < building.w; dx++) {
+          if (window.GameMap.walkable[building.ty + dy]) {
+            window.GameMap.walkable[building.ty + dy][building.tx + dx] = true;
+            window.GameMap.blocksVision[building.ty + dy][building.tx + dx] = false;
+          }
+        }
+      }
+      state.effects.push({ type: 'splash', x: bx, y: by, radius: 36, color: '#f97316', timer: 0.7, maxTimer: 0.7 });
+      if (garrison) {
+        ungarrisonRegiment(garrison);
+        garrison.morale = Math.max(0, (garrison.morale ?? 100) - 35);
+        for (const s of garrison.soldiers) {
+          if (s.alive) s.hp = Math.max(1, s.hp * 0.65);
+        }
+        showBanner('💥 Bâtiment détruit ! La garnison est éjectée dans les ruines !', 3.0);
+      } else {
+        showBanner('💥 Un bâtiment vient de s\'effondrer en ruines !', 2.6);
+      }
     }
   }
 
@@ -804,7 +903,7 @@ window.GameEngine = (function () {
     }
   }
 
-  function applySplashDamage(cx, cy, radius, rawDamage, attackerTeam, color) {
+  function applySplashDamage(cx, cy, radius, rawDamage, attackerTeam, color, isSiegeOrFire = false) {
     state.effects.push({
       type: 'splash',
       x: cx,
@@ -822,8 +921,18 @@ window.GameEngine = (function () {
         const dx = s.x - cx;
         const dy = s.y - cy;
         if (dx * dx + dy * dy <= r2) {
-          applyDamage(s, reg, rawDamage);
+          applyDamage(s, reg, rawDamage, { isFire: isSiegeOrFire, isSiege: isSiegeOrFire });
         }
+      }
+    }
+    // Endommage aussi les bâtiments ennemis ou occupés dans le rayon d'explosion (Dragon, Trébuchet, Troll) !
+    const T = window.GameMap.TILE;
+    for (const b of window.GameMap.buildings) {
+      if (b.destroyed || b.team === attackerTeam) continue;
+      const bx = (b.tx + b.w / 2) * T;
+      const by = (b.ty + b.h / 2) * T;
+      if ((bx - cx) ** 2 + (by - cy) ** 2 <= (radius + 26) ** 2) {
+        damageBuilding(b, rawDamage, true);
       }
     }
   }
@@ -947,7 +1056,56 @@ window.GameEngine = (function () {
     if (state.bannerTimer > 0) {
       state.bannerTimer = Math.max(0, state.bannerTimer - dt);
     }
-    if (state.paused || state.phase !== 'playing') return;
+    if (state.paused) return;
+
+    // PHASE DE DÉPLOIEMENT (30 secondes avant chaque manche)
+    if (state.phase === 'deployment') {
+      state.time += dt;
+      state.deployTimer -= dt;
+      // Les alliés peuvent se placer librement (1.6x vitesse) sans combat !
+      for (const reg of state.regiments) {
+        if (!reg.alive || reg.team !== 'ally' || reg.garrisonId) continue;
+        const speed = reg.def.speed * 1.6;
+        if (reg.path.length > 0) {
+          const wp = reg.path[0];
+          const dx = wp.x - reg.x;
+          const dy = wp.y - reg.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 4) reg.path.shift();
+          else {
+            const step = Math.min(dist, speed * dt);
+            reg.x += (dx / dist) * step;
+            reg.y += (dy / dist) * step;
+          }
+        }
+        const offsets = getFormationOffsets(reg.soldiers.length, STANCES[reg.stance].formationSpacing);
+        for (let i = 0; i < reg.soldiers.length; i++) {
+          const s = reg.soldiers[i];
+          if (!s.alive) continue;
+          const gx = reg.x + offsets[i].dx;
+          const gy = reg.y + offsets[i].dy;
+          const d = Math.hypot(gx - s.x, gy - s.y);
+          if (d > 1.5) {
+            const step = Math.min(d, speed * 1.15 * dt);
+            s.x += ((gx - s.x) / d) * step;
+            s.y += ((gy - s.y) / d) * step;
+            s.walkPhase += dt * 10;
+          }
+        }
+        reg.isStealthed = !!(reg.def.canStealth && window.GameMap.isNearForest(reg.x, reg.y));
+      }
+      for (let i = state.effects.length - 1; i >= 0; i--) {
+        state.effects[i].timer -= dt;
+        if (state.effects[i].timer <= 0) state.effects.splice(i, 1);
+      }
+      window.GameMap.updateFogOfWar(state.regiments, state.activeStrikes, state.capturePoints);
+      if (state.deployTimer <= 0) {
+        launchCombatFromDeployment();
+      }
+      return;
+    }
+
+    if (state.phase !== 'playing') return;
 
     state.time += dt;
 
@@ -1245,6 +1403,41 @@ window.GameEngine = (function () {
         }
       }
 
+      // Attaque directe d'un bâtiment ciblé (fort ennemi ou maison en garnison)
+      if (reg.targetBuildingId && reg.stance !== 'retreat') {
+        const b = window.GameMap.buildings.find((x) => x.id === reg.targetBuildingId && !x.destroyed);
+        if (!b) {
+          reg.targetBuildingId = null;
+        } else {
+          const T = window.GameMap.TILE;
+          const bx = (b.tx + b.w / 2) * T;
+          const by = (b.ty + b.h / 2) * T;
+          const distB = Math.hypot(bx - reg.x, by - reg.y);
+          if (distB <= reg.def.range + 26) {
+            reg.path = [];
+            for (const s of reg.soldiers) {
+              if (!s.alive || s.cooldown > 0) continue;
+              s.cooldown = reg.def.attackCooldown;
+              const isSiegeOrFire = (reg.def.tags || []).includes('siege') || !!reg.def.leavesFire;
+              const bDmg = reg.def.damage * forgeDmg * pMods.damageMult;
+              if (reg.def.projectile) {
+                state.projectiles.push({
+                  type: reg.def.projectile,
+                  x: s.x, y: s.y - 4, startX: s.x, startY: s.y - 4,
+                  targetX: bx + (Math.random() - 0.5) * 16, targetY: by + (Math.random() - 0.5) * 16,
+                  targetBuilding: b, team: reg.team, damage: bDmg,
+                  splash: reg.def.splash || 0, leavesFire: !!reg.def.leavesFire,
+                  isSiegeOrFire, progress: 0, duration: Math.max(0.3, distB / 135),
+                });
+              } else {
+                damageBuilding(b, bDmg, isSiegeOrFire);
+                state.effects.push({ type: 'slash', x: bx, y: by, color: '#f97316', timer: 0.2, maxTimer: 0.2 });
+              }
+            }
+          }
+        }
+      }
+
       if (reg.targetRegimentId && reg.stance === 'attack') {
         const targetReg = state.regiments.find((r) => r.id === reg.targetRegimentId && r.alive);
         if (!targetReg) {
@@ -1405,11 +1598,14 @@ window.GameEngine = (function () {
       const p = state.projectiles[i];
       p.progress += dt / p.duration;
       if (p.progress >= 1) {
+        if (p.targetBuilding && !p.targetBuilding.destroyed) {
+          damageBuilding(p.targetBuilding, p.damage, !!p.isSiegeOrFire);
+        }
         if (p.splash > 0) {
-          const col = p.type === 'fireball' ? '#ff7b29' : p.type === 'arrow' ? '#f8fafc' : '#fb923c';
-          applySplashDamage(p.targetX, p.targetY, p.splash, p.damage, p.team, col);
+          const col = p.type === 'fireball' ? '#ff7b29' : p.type === 'boulder' ? '#94a3b8' : p.type === 'arrow' ? '#f8fafc' : '#fb923c';
+          applySplashDamage(p.targetX, p.targetY, p.splash, p.damage, p.team, col, p.type === 'boulder' || p.type === 'fireball' || p.type === 'fire_arrow');
         } else if (p.targetSoldier && p.targetSoldier.alive) {
-          applyDamage(p.targetSoldier, p.targetReg, p.damage);
+          applyDamage(p.targetSoldier, p.targetReg, p.damage, { isFire: p.type === 'fire_arrow' });
         }
         if (p.leavesFire) {
           const fm = p.fireMult || 1;
@@ -1547,6 +1743,15 @@ window.GameEngine = (function () {
         if (reg) ungarrisonRegiment(reg);
         break;
       }
+      case 'attackBuilding': {
+        const reg = state.regiments.find((r) => r.id === cmd.regId && r.alive && r.team === 'ally');
+        const b = window.GameMap.buildings.find((x) => x.id === cmd.buildingId && !x.destroyed);
+        if (reg && b) issueAttackBuildingOrder(reg, b);
+        break;
+      }
+      case 'skipDeploy':
+        launchCombatFromDeployment();
+        break;
       case 'setRally':
         setRallyPoint(cmd.x, cmd.y);
         break;
@@ -1580,7 +1785,9 @@ window.GameEngine = (function () {
       p: state.paused ? 1 : 0,
       rd: state.round,
       ph: state.phase,
+      dt: Math.ceil(state.deployTimer || 0),
       out: state.outcome,
+      blds: window.GameMap.buildings.map((b) => ({ id: b.id, hp: Math.round(b.hp), d: b.destroyed ? 1 : 0 })),
       cp: state.commanderPlayer,
       sp: state.stewardPlayer,
       g: Math.round(state.gold * 10) / 10,
@@ -1681,7 +1888,14 @@ window.GameEngine = (function () {
     state.paused = !!snap.p;
     state.round = snap.rd;
     state.phase = snap.ph;
+    state.deployTimer = snap.dt ?? state.deployTimer;
     state.outcome = snap.out;
+    if (snap.blds) {
+      for (const sb of snap.blds) {
+        const b = window.GameMap.buildings.find((x) => x.id === sb.id);
+        if (b) { b.hp = sb.hp; b.destroyed = !!sb.d; }
+      }
+    }
     state.commanderPlayer = snap.cp;
     state.stewardPlayer = snap.sp;
     state.gold = snap.g;
@@ -1751,6 +1965,7 @@ window.GameEngine = (function () {
     FRONT_PORTAL,
     state,
     resetBattle,
+    launchCombatFromDeployment,
     startNextRoundAfterSwitch,
     getGoldIncomePerSec,
     getEffectiveGoldCap,

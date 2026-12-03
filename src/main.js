@@ -13,6 +13,9 @@
   const elAllies = document.getElementById('stat-allies');
   const elEnemies = document.getElementById('stat-enemies');
   const elBanner = document.getElementById('banner');
+  const elDeployBar = document.getElementById('deploy-bar');
+  const elDeployTimerText = document.getElementById('deploy-timer-text');
+  const btnSkipDeploy = document.getElementById('btn-skip-deploy');
   const elNetPill = document.getElementById('net-pill');
 
   const btnViewCmd = document.getElementById('view-commander');
@@ -267,7 +270,14 @@
     btnReset.disabled = isClient;
     btnPause.textContent = state.paused ? '▶ Reprendre' : '⏸ Pause';
 
-    if (state.bannerTimer > 0 && state.bannerText) {
+    if (state.phase === 'deployment') {
+      elDeployBar.classList.remove('hidden');
+      elDeployTimerText.textContent = `⏳ DÉPLOIEMENT (Manche ${state.round}) : ${Math.max(0, Math.ceil(state.deployTimer))}s — Placez vos troupes & bâtiments !`;
+    } else {
+      elDeployBar.classList.add('hidden');
+    }
+
+    if (state.bannerTimer > 0 && state.bannerText && state.phase !== 'deployment') {
       elBanner.textContent = state.bannerText;
       elBanner.classList.remove('hidden');
     } else {
@@ -814,13 +824,22 @@
           }
         }
 
-        // Clic droit sur un bâtiment allié retranchable -> met en Garnison !
-        const clickedHouse = window.GameMap.findGarrisonBuildingAt(world.x, world.y);
-        if (clickedHouse) {
-          const garrisonable = selected.find((r) => r.def.canGarrison);
-          if (garrisonable) {
-            if (window.SoundFX) window.SoundFX.playOrder('defend');
-            dispatchCommand({ type: 'garrison', regId: garrisonable.id, buildingId: clickedHouse.id });
+        // Clic droit sur un bâtiment (allié = Garnison, ennemi = Attaquer / Bombarder !)
+        const clickedBld = window.GameMap.findBuildingAt(world.x, world.y);
+        if (clickedBld) {
+          if (clickedBld.garrisonable && clickedBld.team === 'ally') {
+            const garrisonable = selected.find((r) => r.def.canGarrison);
+            if (garrisonable) {
+              if (window.SoundFX) window.SoundFX.playOrder('defend');
+              dispatchCommand({ type: 'garrison', regId: garrisonable.id, buildingId: clickedBld.id });
+              refreshHUD(true);
+              return;
+            }
+          } else if (clickedBld.team === 'enemy') {
+            if (window.SoundFX) window.SoundFX.playOrder('attack');
+            for (const reg of selected) {
+              dispatchCommand({ type: 'attackBuilding', regId: reg.id, buildingId: clickedBld.id });
+            }
             refreshHUD(true);
             return;
           }
@@ -870,10 +889,11 @@
     }
 
     if (isPanning) {
-      const dx = (sx - panLast.x) / window.Renderer.camera.zoom;
-      const dy = (sy - panLast.y) / window.Renderer.camera.zoom;
-      window.Renderer.camera.x -= dx;
-      window.Renderer.camera.y -= dy;
+      // Déplacement caméra aligné avec la vue isométrique
+      const dIsoX = -(sx - panLast.x) / window.Renderer.camera.zoom;
+      const dIsoY = -(sy - panLast.y) / window.Renderer.camera.zoom;
+      window.Renderer.camera.x += (dIsoX / 0.9 + dIsoY / 0.45) * 0.5;
+      window.Renderer.camera.y += (dIsoY / 0.45 - dIsoX / 0.9) * 0.5;
       panLast = { x: sx, y: sy };
       return;
     }
@@ -918,11 +938,16 @@
           if (window.SoundFX) window.SoundFX.playUnitSelect(best.typeId);
         }
       } else {
-        const p1 = window.Renderer.screenToWorld(canvas, Math.min(dragBox.x1, dragBox.x2), Math.min(dragBox.y1, dragBox.y2));
-        const p2 = window.Renderer.screenToWorld(canvas, Math.max(dragBox.x1, dragBox.x2), Math.max(dragBox.y1, dragBox.y2));
+        // Sélection par cadre en coordonnées écran (100% précise en 3D isométrique !)
+        const minX = Math.min(dragBox.x1, dragBox.x2);
+        const maxX = Math.max(dragBox.x1, dragBox.x2);
+        const minY = Math.min(dragBox.y1, dragBox.y2);
+        const maxY = Math.max(dragBox.y1, dragBox.y2);
         let firstSelected = null;
         for (const r of allies) {
-          if (r.x >= p1.x && r.x <= p2.x && r.y >= p1.y && r.y <= p2.y) {
+          const elev = window.GameMap.getElevationWorld(r.x, r.y);
+          const sp = window.Renderer.worldToScreen(canvas, r.x, r.y, elev);
+          if (sp.x >= minX && sp.x <= maxX && sp.y >= minY && sp.y <= maxY) {
             r.selected = true;
             if (!firstSelected) firstSelected = r;
           }
@@ -993,6 +1018,10 @@
     dispatchCommand({ type: 'sendSupplyCart' });
     refreshHUD(true);
   });
+  btnSkipDeploy.addEventListener('click', () => {
+    dispatchCommand({ type: 'skipDeploy' });
+    refreshHUD(true);
+  });
 
   stanceButtons.forEach((btn) => {
     btn.addEventListener('click', () => applyStanceToSelected(btn.dataset.stance));
@@ -1056,11 +1085,18 @@
     lastTs = ts;
 
     if (!lobbyOpen) {
+      // Déplacement caméra aligné en isométrique (Haut = haut de l'écran, Droite = droite de l'écran)
       const camSpeed = (220 / window.Renderer.camera.zoom) * dt;
-      if (keys.KeyW || keys.ArrowUp) window.Renderer.camera.y -= camSpeed;
-      if (keys.KeyS || keys.ArrowDown) window.Renderer.camera.y += camSpeed;
-      if (keys.KeyA || keys.ArrowLeft) window.Renderer.camera.x -= camSpeed;
-      if (keys.KeyD || keys.ArrowRight) window.Renderer.camera.x += camSpeed;
+      let moveRight = 0;
+      let moveDown = 0;
+      if (keys.KeyW || keys.ArrowUp) moveDown -= 1;
+      if (keys.KeyS || keys.ArrowDown) moveDown += 1;
+      if (keys.KeyA || keys.ArrowLeft) moveRight -= 1;
+      if (keys.KeyD || keys.ArrowRight) moveRight += 1;
+      if (moveRight !== 0 || moveDown !== 0) {
+        window.Renderer.camera.x += (moveRight * 0.7 + moveDown * 1.1) * camSpeed;
+        window.Renderer.camera.y += (moveDown * 1.1 - moveRight * 0.7) * camSpeed;
+      }
     }
 
     // L'Invité (client) reçoit l'état depuis l'Hôte ; Solo & Hôte simulent localement

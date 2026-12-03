@@ -182,21 +182,23 @@ window.GameMap = (function () {
       }
     }
 
-    // 5. Bâtiments (Village allié + Forts ennemis)
+    // 5. Bâtiments (Village allié + Forts ennemis — tous destructibles avec PV !)
     const buildingSpecs = [
-      { id: 'b_house1', type: 'houseAlly', tx: 5, ty: 12, w: 3, h: 3, team: 'ally', garrisonable: true },
-      { id: 'b_house2', type: 'houseRed', tx: 10, ty: 12, w: 3, h: 3, team: 'ally', garrisonable: true },
-      { id: 'b_house3', type: 'houseAlly', tx: 5, ty: 28, w: 3, h: 3, team: 'ally', garrisonable: true },
-      { id: 'b_house4', type: 'houseRed', tx: 10, ty: 28, w: 3, h: 3, team: 'ally', garrisonable: true },
+      { id: 'b_house1', type: 'houseAlly', tx: 5, ty: 12, w: 3, h: 3, team: 'ally', garrisonable: true, maxHp: 650 },
+      { id: 'b_house2', type: 'houseRed', tx: 10, ty: 12, w: 3, h: 3, team: 'ally', garrisonable: true, maxHp: 650 },
+      { id: 'b_house3', type: 'houseAlly', tx: 5, ty: 28, w: 3, h: 3, team: 'ally', garrisonable: true, maxHp: 650 },
+      { id: 'b_house4', type: 'houseRed', tx: 10, ty: 28, w: 3, h: 3, team: 'ally', garrisonable: true, maxHp: 650 },
       // Avant-poste allié proche du pont central (idéal pour retrancher des archers !)
-      { id: 'b_outpost', type: 'houseAlly', tx: 28, ty: 17, w: 3, h: 3, team: 'ally', garrisonable: true },
-      // Bastions ennemis à l'est
-      { id: 'b_fort1', type: 'enemyFort', tx: 62, ty: 11, w: 3, h: 3, team: 'enemy', garrisonable: false },
-      { id: 'b_fort2', type: 'enemyFort', tx: 63, ty: 20, w: 3, h: 3, team: 'enemy', garrisonable: false },
-      { id: 'b_fort3', type: 'enemyFort', tx: 62, ty: 31, w: 3, h: 3, team: 'enemy', garrisonable: false },
+      { id: 'b_outpost', type: 'houseAlly', tx: 28, ty: 17, w: 3, h: 3, team: 'ally', garrisonable: true, maxHp: 720 },
+      // Bastions ennemis à l'est (destructibles par siège / dragon !)
+      { id: 'b_fort1', type: 'enemyFort', tx: 62, ty: 11, w: 3, h: 3, team: 'enemy', garrisonable: false, maxHp: 950 },
+      { id: 'b_fort2', type: 'enemyFort', tx: 63, ty: 20, w: 3, h: 3, team: 'enemy', garrisonable: false, maxHp: 1100 },
+      { id: 'b_fort3', type: 'enemyFort', tx: 62, ty: 31, w: 3, h: 3, team: 'enemy', garrisonable: false, maxHp: 950 },
     ];
 
     for (const b of buildingSpecs) {
+      b.hp = b.maxHp;
+      b.destroyed = false;
       buildings.push(b);
       for (let dy = 0; dy < b.h; dy++) {
         for (let dx = 0; dx < b.w; dx++) {
@@ -341,16 +343,43 @@ window.GameMap = (function () {
 
   function findGarrisonBuildingAt(wx, wy) {
     for (const b of buildings) {
-      if (!b.garrisonable) continue;
-      const x1 = b.tx * TILE - 4;
-      const y1 = b.ty * TILE - 4;
-      const x2 = (b.tx + b.w) * TILE + 4;
-      const y2 = (b.ty + b.h) * TILE + 4;
+      if (!b.garrisonable || b.destroyed) continue;
+      const x1 = b.tx * TILE - 6;
+      const y1 = b.ty * TILE - 6;
+      const x2 = (b.tx + b.w) * TILE + 6;
+      const y2 = (b.ty + b.h) * TILE + 6;
       if (wx >= x1 && wx <= x2 && wy >= y1 && wy <= y2) {
         return b;
       }
     }
     return null;
+  }
+
+  function findBuildingAt(wx, wy) {
+    for (const b of buildings) {
+      if (b.destroyed) continue;
+      const x1 = b.tx * TILE - 6;
+      const y1 = b.ty * TILE - 6;
+      const x2 = (b.tx + b.w) * TILE + 6;
+      const y2 = (b.ty + b.h) * TILE + 6;
+      if (wx >= x1 && wx <= x2 && wy >= y1 && wy <= y2) return b;
+    }
+    return null;
+  }
+
+  function resetBuildingsHp() {
+    for (const b of buildings) {
+      b.hp = b.maxHp;
+      b.destroyed = false;
+      for (let dy = 0; dy < b.h; dy++) {
+        for (let dx = 0; dx < b.w; dx++) {
+          if (walkable[b.ty + dy]) {
+            walkable[b.ty + dy][b.tx + dx] = false;
+            blocksVision[b.ty + dy][b.tx + dx] = true;
+          }
+        }
+      }
+    }
   }
 
   function updateFogOfWar(regiments, activeStrikes, capturePoints) {
@@ -536,6 +565,8 @@ window.GameMap = (function () {
     canStepBetween,
     isNearForest,
     findGarrisonBuildingAt,
+    findBuildingAt,
+    resetBuildingsHp,
     resetFog,
     updateFogOfWar,
     isVisibleWorld,

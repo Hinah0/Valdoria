@@ -4,6 +4,7 @@ Retrouvez ici toutes les évolutions du jeu, classées de la plus récente à la
 
 | Version | Date | Résumé |
 | :--- | :--- | :--- |
+| **[v0.6.0](v0.6.0-refonte-3d-isometrique-siege-deploiement.md)** | 03/12/2026 | Refonte 3D Isométrique (Front, Domaine & Bâtiments), UI Médiéval-Fantastique, Bâtiments destructibles & tirs en garnison, IA prise de position et Phase de Déploiement 30s |
 | **[v0.5.0](v0.5.0-grande-refonte-tactique.md)** | 03/12/2026 | Grande Refonte Tactique : Caps Or/Unités resserrés, Garnisons, Furtivité, 3 Points à capturer, Synergies Domaine, Chariot, Piquiers/Trébuchet/Sorceleur, Moral, Boss, PvP & Météo |
 | **[v0.4.0](v0.4.0-backlane-portail-et-cap-or.md)** | 03/12/2026 | Carte Backlane « Le Domaine », bâtiments constructibles, Portail vers le Front et Cap d'Or par manche |
 | **[v0.3.0](v0.3.0-passifs-rythme-et-ui.md)** | 02/12/2026 | Améliorations passives temporisées par unité, rythme plus posé (PV+, vitesse-), sons et fiche portrait |

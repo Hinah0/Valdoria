@@ -68,6 +68,12 @@
     <main id="viewport-wrap">
       <canvas id="game-canvas"></canvas>
 
+      <!-- Barre Phase de Déploiement (30s avant chaque manche) -->
+      <div id="deploy-bar" class="deploy-bar hidden">
+        <span id="deploy-timer-text">⏳ PHASE DE DÉPLOIEMENT : 30s — Placez vos régiments et vos bâtiments !</span>
+        <button id="btn-skip-deploy" class="hud-btn accent">⚔️ Lancer la bataille maintenant</button>
+      </div>
+
       <!-- Bannière d'annonce -->
       <div id="banner" class="banner hidden"></div>
 
