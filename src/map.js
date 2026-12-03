@@ -13,6 +13,7 @@ window.GameMap = (function () {
   const fog = [];
   const props = [];
   const buildings = [];
+  const bridges = [];
 
   // 6 Points Stratégiques répartis sur la grande vallée !
   const CAPTURE_POINTS_DEF = [
@@ -193,18 +194,23 @@ window.GameMap = (function () {
       { y1: 42, y2: 43, roadType: 'dirt' },   // Pont Sud
     ];
 
+    bridges.length = 0;
     for (const br of bridgeRows) {
+      let bx1 = WIDTH, bx2 = 0;
       for (let x = 16; x <= 77; x++) {
         for (let y = br.y1; y <= br.y2; y++) {
           if (elevation[y][x] > 0) continue;
           if (grid[y][x] === 'water') {
             grid[y][x] = y === br.y1 ? 'bridgeTop' : y === br.y2 ? 'bridgeBottom' : 'bridge';
             walkable[y][x] = true;
+            if (x < bx1) bx1 = x;
+            if (x > bx2) bx2 = x;
           } else if (grid[y][x] !== 'ramp') {
             grid[y][x] = x > 54 ? 'dirt' : br.roadType;
           }
         }
       }
+      if (bx1 <= bx2) bridges.push({ x1: bx1, x2: bx2, y1: br.y1, y2: br.y2 });
     }
 
     // Routes transversales nord-sud
@@ -611,6 +617,7 @@ window.GameMap = (function () {
     fog,
     props,
     buildings,
+    bridges,
     build,
     isWalkableTile,
     isWalkableWorld,

@@ -874,7 +874,18 @@ window.Sprites = (function () {
     rock_b: 'assets/world/rock_b.png',
     grass_tex: 'assets/world/grass_tex.png',
     cobble_tex: 'assets/world/cobble_tex.png',
+    cliff_tex: 'assets/world/cliff_tex.png',
+    bridge_stone: 'assets/world/bridge_stone.png',
     tall_grass: 'assets/world/tall_grass.png',
+    tower_0: 'assets/buildings/tower_0.png',
+    tower_1: 'assets/buildings/tower_1.png',
+    tower_2: 'assets/buildings/tower_2.png',
+    tower_3: 'assets/buildings/tower_3.png',
+    tower_4: 'assets/buildings/tower_4.png',
+    tower_5: 'assets/buildings/tower_5.png',
+    tower_6: 'assets/buildings/tower_6.png',
+    tower_7: 'assets/buildings/tower_7.png',
+    tower_ruin: 'assets/buildings/tower_ruin.png',
   };
 
   function loadExternalSheets() {

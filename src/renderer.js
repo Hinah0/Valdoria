@@ -132,6 +132,50 @@ window.Renderer = (function () {
 
   function drawBuilding3D(ctx, type, wx, wy, w, h, baseElev, destroyed, hpRatio, time) {
     const z = camera.zoom;
+    const W = window.Sprites && window.Sprites.world;
+    const isCombatTower = type === 'houseAlly' || type === 'houseRed' || type === 'enemyFort';
+
+    if (isCombatTower && W) {
+      const c = project(wx + w / 2, wy + h / 2, baseElev);
+      const scaleMult = type === 'enemyFort' ? 1.55 : 1.15;
+      const size = Math.max(w, h) * 1.45 * scaleMult * z;
+
+      if (destroyed && W.tower_ruin && W.tower_ruin.ready) {
+        ctx.drawImage(W.tower_ruin.img, Math.round(c.x - size * 0.5), Math.round(c.y - size * 0.68), Math.round(size), Math.round(size));
+        const smokeY = ((time * 12) % 14) * z;
+        ctx.fillStyle = 'rgba(80, 75, 75, 0.45)';
+        ctx.beginPath();
+        ctx.arc(c.x, c.y - 14 * z - smokeY, (5 + smokeY * 0.25) * z * 0.7, 0, Math.PI * 2);
+        ctx.fill();
+        return;
+      }
+
+      if (!destroyed) {
+        // Choisit l'une des 8 orientations exactes de la Tour Gothique selon l'angle yaw de la caméra !
+        const normYaw = ((camera.yaw - Math.PI / 4) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+        const dirIdx = Math.round((normYaw / (Math.PI * 2)) * 8) % 8;
+        const tAsset = W[`tower_${dirIdx}`] || W.tower_0;
+        if (tAsset && tAsset.ready) {
+          ctx.fillStyle = 'rgba(12, 14, 18, 0.34)';
+          ctx.beginPath();
+          ctx.ellipse(c.x, c.y + 2 * z, size * 0.34, size * 0.16, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.drawImage(tAsset.img, Math.round(c.x - size * 0.5), Math.round(c.y - size * 0.78), Math.round(size), Math.round(size));
+          // Fanion d'équipe clair au sommet (Bleu allié / Rouge ennemi)
+          ctx.fillStyle = type === 'houseAlly' ? '#3b82f6' : '#dc2626';
+          ctx.fillRect(Math.round(c.x - 1 * z), Math.round(c.y - size * 0.74), Math.round(8 * z), Math.round(5 * z));
+          if (hpRatio !== null && hpRatio < 0.99) {
+            const bw = 42 * z;
+            ctx.fillStyle = 'rgba(15, 17, 24, 0.88)';
+            ctx.fillRect(c.x - bw / 2 - 1, c.y - size * 0.82, bw + 2, 5);
+            ctx.fillStyle = hpRatio > 0.45 ? '#f59e0b' : '#ef4444';
+            ctx.fillRect(c.x - bw / 2, c.y - size * 0.82 + 1, Math.max(1, Math.round(bw * hpRatio)), 3);
+          }
+          return;
+        }
+      }
+    }
+
     if (destroyed) {
       drawPrism3D(ctx, wx + 4, wy + 4, w - 8, h - 8, baseElev, 6, '#57534e', '#44403c', '#292524', '#1c1917');
       drawPrism3D(ctx, wx + 10, wy + 8, w * 0.45, h * 0.45, baseElev, 11, '#78716c', '#57534e', '#292524', '#1c1917');
@@ -235,19 +279,44 @@ window.Renderer = (function () {
     }
   }
 
-  // Patterns de textures de sol mis en cache (EPIC RPG World Pack — Grass Land)
+  // Patterns de textures de sol verrouillés au monde 3D (zéro glissement au mouvement de caméra !)
   let _grassPattern = null;
   let _cobblePattern = null;
+  let _cliffPattern = null;
   function getWorldPatterns(ctx) {
     const W = window.Sprites && window.Sprites.world;
-    if (!W) return { grass: null, cobble: null };
+    if (!W) return { grass: null, cobble: null, cliff: null };
     if (!_grassPattern && W.grass_tex && W.grass_tex.ready) {
       _grassPattern = ctx.createPattern(W.grass_tex.img, 'repeat');
     }
     if (!_cobblePattern && W.cobble_tex && W.cobble_tex.ready) {
       _cobblePattern = ctx.createPattern(W.cobble_tex.img, 'repeat');
     }
-    return { grass: _grassPattern, cobble: _cobblePattern };
+    if (!_cliffPattern && W.cliff_tex && W.cliff_tex.ready) {
+      _cliffPattern = ctx.createPattern(W.cliff_tex.img, 'repeat');
+    }
+
+    // Aligne la matrice de chaque pattern sur la projection exacte de la caméra 3D !
+    if (typeof DOMMatrix !== 'undefined') {
+      const z = camera.zoom;
+      const p = camera.pitch;
+      const s = 0.5; // 64px texture -> 32px monde (2x2 tuiles nettes)
+      const a = _cosY * z * s;
+      const b = _sinY * p * z * s;
+      const c = -_sinY * z * s;
+      const d = _cosY * p * z * s;
+      const e = _halfW - (camera.x * _cosY - camera.y * _sinY) * z;
+      const f = _halfH - (camera.x * _sinY + camera.y * _cosY) * p * z;
+      const groundMat = new DOMMatrix([a, b, c, d, e, f]);
+      if (_grassPattern && _grassPattern.setTransform) _grassPattern.setTransform(groundMat);
+      if (_cobblePattern && _cobblePattern.setTransform) _cobblePattern.setTransform(groundMat);
+
+      // Pour les falaises verticales (buttes), ancrage monde vertical sans étirement
+      const cliffMat = new DOMMatrix([z * 0.45, 0, 0, z * 0.55, e, f]);
+      if (_cliffPattern && _cliffPattern.setTransform) _cliffPattern.setTransform(cliffMat);
+    }
+
+    return { grass: _grassPattern, cobble: _cobblePattern, cliff: _cliffPattern };
   }
 
   function drawTree3D(ctx, wx, wy, baseElev, isSnow = false) {
@@ -400,7 +469,7 @@ window.Renderer = (function () {
             if (isSnow) {
               topCol = elev === 2 ? '#f8fbff' : elev === 1 ? '#e8f1fa' : r > 0.7 ? '#e2ecf6' : r < 0.25 ? '#cedbe9' : '#dce7f3';
             } else {
-              topCol = elev === 2 ? '#8ed46a' : elev === 1 ? '#75bf52' : (patterns.grass || (r > 0.7 ? '#68b248' : r < 0.25 ? '#529638' : '#5ea642'));
+              topCol = patterns.grass || (elev === 2 ? '#8ed46a' : elev === 1 ? '#75bf52' : r > 0.7 ? '#68b248' : r < 0.25 ? '#529638' : '#5ea642');
             }
           } else if (g === 'cobble') {
             topCol = isSnow ? ((x + y) % 2 === 0 ? '#b6c2cf' : '#a4b1bf') : ((x + y) % 2 === 0 ? '#939ba6' : '#838b96');
@@ -410,9 +479,9 @@ window.Renderer = (function () {
             topCol = isSnow ? ((x + y) % 2 === 0 ? '#787e85' : '#686e75') : ((x + y) % 2 === 0 ? '#5c554f' : '#524b46');
           }
           const hPx = elev * ELEV_PX;
-          const sideA = elev > 0 ? (isSnow ? '#94a3b8' : '#786d61') : (isSnow ? '#b8c8d8' : '#4a7a34');
-          const sideB = elev > 0 ? (isSnow ? '#64748b' : '#4e463e') : (isSnow ? '#9cb0c4' : '#355924');
-          drawPrism3D(ctx, wx, wy, T, T, 0, hPx, topCol, sideA, sideB, 'rgba(0,0,0,0.08)');
+          const sideA = elev > 0 ? (isSnow ? '#94a3b8' : (patterns.cliff || '#9e7452')) : (isSnow ? '#b8c8d8' : '#4a7a34');
+          const sideB = elev > 0 ? (isSnow ? '#64748b' : (patterns.cliff || '#7a563a')) : (isSnow ? '#9cb0c4' : '#355924');
+          drawPrism3D(ctx, wx, wy, T, T, 0, hPx, topCol, sideA, sideB, elev > 0 ? 'rgba(65,42,24,0.35)' : 'rgba(0,0,0,0.06)');
 
           // Collecte des hautes herbes, fleurs & buissons Grass Land (dessinés en lot pour des FPS fluides !)
           if (!isSnow && g === 'grass' && f === 2) {
@@ -480,6 +549,27 @@ window.Renderer = (function () {
         const bw = (isFlower ? 13 : 15) * bz;
         const bh = (isFlower ? 8.5 : 8.5) * bz;
         ctx.drawImage(img, Math.round(bx - bw * 0.5), Math.round(by - bh * 0.75), Math.round(bw), Math.round(bh));
+      }
+    }
+
+    // 2b. Ponts en pierre voûtés (Grass Land) sur les 3 traversées de rivière
+    if (W && W.bridge_stone && W.bridge_stone.ready && M.bridges) {
+      for (const br of M.bridges) {
+        const midTx = Math.round((br.x1 + br.x2) * 0.5);
+        const midTy = Math.round((br.y1 + br.y2) * 0.5);
+        if (M.fog[midTy] && M.fog[midTy][midTx] === 0) continue;
+        const pLeft = project((br.x1 - 0.35) * T, (br.y1 + br.y2 + 1) * 0.5 * T, 0);
+        const pRight = project((br.x2 + 1.35) * T, (br.y1 + br.y2 + 1) * 0.5 * T, 0);
+        const cx = (pLeft.x + pRight.x) * 0.5;
+        const cy = (pLeft.y + pRight.y) * 0.5;
+        const spanLen = Math.hypot(pRight.x - pLeft.x, pRight.y - pLeft.y);
+        const angle = Math.atan2(pRight.y - pLeft.y, pRight.x - pLeft.x);
+        const deckH = (br.y2 - br.y1 + 1.45) * T * camera.zoom * Math.max(0.55, camera.pitch);
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(angle);
+        ctx.drawImage(W.bridge_stone.img, -spanLen * 0.5, -deckH * 0.55, spanLen, deckH);
+        ctx.restore();
       }
     }
 
@@ -627,7 +717,7 @@ window.Renderer = (function () {
       if (item.kind === 'tree') {
         drawTree3D(ctx, item.pr.tx * T, item.pr.ty * T, M.elevation[item.pr.ty][item.pr.tx], isSnow);
       } else if (item.kind === 'wall') {
-        drawPrism3D(ctx, item.pr.tx * T + 2, item.pr.ty * T + 2, T - 4, T - 4, M.elevation[item.pr.ty][item.pr.tx], 10, '#cbd5e1', '#94a3b8', '#64748b', '#1e1b24');
+        drawRock3D(ctx, item.pr.tx * T, item.pr.ty * T, M.elevation[item.pr.ty][item.pr.tx], (item.pr.tx * 3 + item.pr.ty) % 2);
       } else if (item.kind === 'rock') {
         drawRock3D(ctx, item.pr.tx * T, item.pr.ty * T, M.elevation[item.pr.ty][item.pr.tx], item.pr.tx + item.pr.ty);
       } else if (item.kind === 'building') {
