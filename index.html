@@ -25,18 +25,18 @@
 
       <!-- Bascule Commandant / Intendant conservée -->
       <div class="role-switcher" title="Basculer entre le rôle Commandant et le rôle Intendant (Touche Tab)">
-        <button id="view-commander" class="role-tab active">⚔️ Commandant</button>
-        <button id="view-steward" class="role-tab">🏰 Intendant</button>
+        <button id="view-commander" class="role-tab active"><span class="px-icon px-sword"></span> Commandant</button>
+        <button id="view-steward" class="role-tab"><span class="px-icon px-forge"></span> Intendant</button>
       </div>
 
       <!-- Petits blocs verticaux incrustés (Or + génération/s, Unités/Max) -->
       <div class="inlaid-stats">
         <div id="gold-inlaid-box" class="inlaid-block" title="Or en temps réel et génération par seconde">
-          <div class="inlaid-main gold">🪙 <span id="stat-gold">160</span></div>
+          <div class="inlaid-main gold"><span class="px-icon px-gold"></span> <span id="stat-gold">160</span></div>
           <div class="inlaid-sub"><span id="stat-gold-rate">+6,0 / s</span> • <span id="stat-gold-cap">0/350</span></div>
         </div>
         <div class="inlaid-block" title="Régiments créés / Maximum autorisé sur cette manche">
-          <div class="inlaid-main ally">👥 <span id="stat-unit-cap">0 / 3</span></div>
+          <div class="inlaid-main ally"><span class="px-icon px-helmet"></span> <span id="stat-unit-cap">0 / 3</span></div>
           <div class="inlaid-sub">Unités / Max</div>
         </div>
       </div>
@@ -174,17 +174,17 @@
 
         <div class="stance-row">
           <button id="stance-attack" class="stance-btn attack" data-stance="attack" data-tip-title="⚔️ Posture Attaque [1]" data-tip-desc="Chasse et engage l'ennemi agressivement (+15% Dégâts).">
-            <span class="stance-icon">⚔️</span>
+            <span class="px-icon px-sword"></span>
             <span class="stance-name">Attaque</span>
             <span class="stance-key">1</span>
           </button>
           <button id="stance-defend" class="stance-btn defend" data-stance="defend" data-tip-title="🛡️ Posture Défense [2]" data-tip-desc="Resserre la formation et tient la ligne (+35% Armure).">
-            <span class="stance-icon">🛡️</span>
+            <span class="px-icon px-shield"></span>
             <span class="stance-name">Défense</span>
             <span class="stance-key">2</span>
           </button>
           <button id="stance-retreat" class="stance-btn retreat" data-stance="retreat" data-tip-title="🏃 Posture Repli [3]" data-tip-desc="Rompt immédiatement le combat (+28% Vitesse pour décrocher).">
-            <span class="stance-icon">🏃</span>
+            <span class="px-icon px-retreat"></span>
             <span class="stance-name">Repli</span>
             <span class="stance-key">3</span>
           </button>

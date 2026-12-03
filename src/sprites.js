@@ -900,6 +900,21 @@ window.Sprites = (function () {
     pc_hex: 'assets/champions/hex.png',
     pc_ouzo: 'assets/champions/ouzo.png',
     pc_ouzo_2: 'assets/champions/ouzo_2.png',
+    bl_barracks: 'assets/buildings/bl_barracks.png',
+    bl_archery: 'assets/buildings/bl_archery.png',
+    bl_stables: 'assets/buildings/bl_stables.png',
+    bl_mine: 'assets/buildings/bl_mine.png',
+    bl_forge: 'assets/buildings/bl_forge.png',
+    bl_mage_tower: 'assets/buildings/bl_mage_tower.png',
+    bl_siege: 'assets/buildings/bl_siege.png',
+    bl_chapel: 'assets/buildings/bl_chapel.png',
+    portal_altar: 'assets/buildings/portal_altar.png',
+    ruins_tex: 'assets/world/ruins_tex.png',
+    evil_tex: 'assets/world/evil_tex.png',
+    water_tex: 'assets/world/water_tex.png',
+    fire_vfx: 'assets/vfx/fire_vfx.png',
+    green_vfx: 'assets/vfx/green_vfx.png',
+    purple_vfx: 'assets/vfx/purple_vfx.png',
   };
 
   function loadExternalSheets() {

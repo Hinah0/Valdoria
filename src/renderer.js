@@ -208,10 +208,21 @@ window.Renderer = (function () {
     const wallH = type === 'bl_mage_tower' ? 28 : type === 'enemyFort' ? 26 : 19;
 
     if (type === 'portal') {
+      const c = project(wx + w / 2, wy + h / 2, baseElev);
+      if (W && W.portal_altar && W.portal_altar.ready) {
+        const aw = w * 1.45 * z;
+        const ah = aw * (W.portal_altar.img.height / W.portal_altar.img.width);
+        ctx.drawImage(W.portal_altar.img, Math.round(c.x - aw * 0.5), Math.round(c.y - ah * 0.78), Math.round(aw), Math.round(ah));
+        if (W.purple_vfx && W.purple_vfx.ready) {
+          const f = Math.floor(time * 8) % 4;
+          const vs = 22 * z;
+          ctx.drawImage(W.purple_vfx.img, (14 + f) * 16, 0, 16, 16, Math.round(c.x - vs * 0.5), Math.round(c.y - ah * 0.55 - vs * 0.5), Math.round(vs), Math.round(vs));
+        }
+        return;
+      }
       drawPrism3D(ctx, wx, wy, w, h, baseElev, 4, '#64748b', '#475569', '#334155', '#1e1b24');
       drawPrism3D(ctx, wx + 2, wy + 2, 7, 7, baseElev, 26, '#94a3b8', '#64748b', '#475569', '#1e1b24');
       drawPrism3D(ctx, wx + w - 9, wy + h - 9, 7, 7, baseElev, 26, '#94a3b8', '#64748b', '#475569', '#1e1b24');
-      const c = project(wx + w / 2, wy + h / 2, baseElev);
       const pulse = 0.75 + Math.sin(time * 6) * 0.25;
       ctx.fillStyle = `rgba(124, 58, 237, ${0.75 * pulse})`;
       ctx.beginPath();
@@ -221,6 +232,20 @@ window.Renderer = (function () {
       ctx.beginPath();
       ctx.ellipse(c.x, c.y - 14 * z, 5.5 * z, 9 * z, 0, 0, Math.PI * 2);
       ctx.fill();
+      return;
+    }
+
+    // Bâtiments du Domaine (Backlane) -> Tiny Swords pixel art !
+    if (type && type.startsWith('bl_') && W && W[type] && W[type].ready) {
+      const img = W[type].img;
+      const c = project(wx + w / 2, wy + h / 2, baseElev);
+      const bw = Math.max(w, h) * 1.38 * z;
+      const bh = bw * (img.height / img.width);
+      ctx.fillStyle = 'rgba(12, 14, 18, 0.30)';
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y + 2 * z, bw * 0.36, bw * 0.16, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.drawImage(img, Math.round(c.x - bw * 0.5), Math.round(c.y - bh * 0.76), Math.round(bw), Math.round(bh));
       return;
     }
 
@@ -299,15 +324,27 @@ window.Renderer = (function () {
   // Patterns de textures de sol verrouillés au monde 3D (zéro glissement au mouvement de caméra !)
   let _grassPattern = null;
   let _cobblePattern = null;
+  let _ruinsPattern = null;
+  let _evilPattern = null;
+  let _waterPattern = null;
   let _cliffPattern = null;
   function getWorldPatterns(ctx) {
     const W = window.Sprites && window.Sprites.world;
-    if (!W) return { grass: null, cobble: null, cliff: null };
+    if (!W) return { grass: null, cobble: null, ruins: null, evil: null, water: null, cliff: null };
     if (!_grassPattern && W.grass_tex && W.grass_tex.ready) {
       _grassPattern = ctx.createPattern(W.grass_tex.img, 'repeat');
     }
     if (!_cobblePattern && W.cobble_tex && W.cobble_tex.ready) {
       _cobblePattern = ctx.createPattern(W.cobble_tex.img, 'repeat');
+    }
+    if (!_ruinsPattern && W.ruins_tex && W.ruins_tex.ready) {
+      _ruinsPattern = ctx.createPattern(W.ruins_tex.img, 'repeat');
+    }
+    if (!_evilPattern && W.evil_tex && W.evil_tex.ready) {
+      _evilPattern = ctx.createPattern(W.evil_tex.img, 'repeat');
+    }
+    if (!_waterPattern && W.water_tex && W.water_tex.ready) {
+      _waterPattern = ctx.createPattern(W.water_tex.img, 'repeat');
     }
     if (!_cliffPattern && W.cliff_tex && W.cliff_tex.ready) {
       _cliffPattern = ctx.createPattern(W.cliff_tex.img, 'repeat');
@@ -327,13 +364,18 @@ window.Renderer = (function () {
       const groundMat = new DOMMatrix([a, b, c, d, e, f]);
       if (_grassPattern && _grassPattern.setTransform) _grassPattern.setTransform(groundMat);
       if (_cobblePattern && _cobblePattern.setTransform) _cobblePattern.setTransform(groundMat);
+      if (_ruinsPattern && _ruinsPattern.setTransform) _ruinsPattern.setTransform(groundMat);
+      if (_evilPattern && _evilPattern.setTransform) _evilPattern.setTransform(groundMat);
+      if (_waterPattern && _waterPattern.setTransform) {
+        const wMat = new DOMMatrix([a * 1.5, b * 1.5, c * 1.5, d * 1.5, e, f]);
+        _waterPattern.setTransform(wMat);
+      }
 
-      // Pour les falaises verticales (buttes), ancrage monde vertical sans étirement
       const cliffMat = new DOMMatrix([z * 0.45, 0, 0, z * 0.55, e, f]);
       if (_cliffPattern && _cliffPattern.setTransform) _cliffPattern.setTransform(cliffMat);
     }
 
-    return { grass: _grassPattern, cobble: _cobblePattern, cliff: _cliffPattern };
+    return { grass: _grassPattern, cobble: _cobblePattern, ruins: _ruinsPattern, evil: _evilPattern, water: _waterPattern, cliff: _cliffPattern };
   }
 
   function drawTree3D(ctx, wx, wy, baseElev, isSnow = false) {
@@ -474,7 +516,7 @@ window.Renderer = (function () {
         }
 
         if (g === 'water') {
-          drawPrism3D(ctx, wx, wy, T, T, 0, 0, isSnow ? '#3e77ad' : '#4d8dc7', '#3b73a8', '#2d5c8a', 'rgba(255,255,255,0.06)');
+          drawPrism3D(ctx, wx, wy, T, T, 0, 0, isSnow ? '#3e77ad' : (patterns.water || '#4d8dc7'), '#3b73a8', '#2d5c8a', 'rgba(255,255,255,0.06)');
         } else if (g.startsWith('bridge')) {
           drawPrism3D(ctx, wx, wy, T, T, 0, 4, isSnow ? '#b89f86' : '#a66e3e', '#7c4f28', '#5e3a1c', '#3d2511');
         } else if (g === 'ramp') {
@@ -489,11 +531,11 @@ window.Renderer = (function () {
               topCol = patterns.grass || (elev === 2 ? '#8ed46a' : elev === 1 ? '#75bf52' : r > 0.7 ? '#68b248' : r < 0.25 ? '#529638' : '#5ea642');
             }
           } else if (g === 'cobble') {
-            topCol = isSnow ? ((x + y) % 2 === 0 ? '#b6c2cf' : '#a4b1bf') : ((x + y) % 2 === 0 ? '#939ba6' : '#838b96');
+            topCol = isSnow ? ((x + y) % 2 === 0 ? '#b6c2cf' : '#a4b1bf') : (patterns.ruins || ((x + y) % 2 === 0 ? '#939ba6' : '#838b96'));
           } else if (g === 'dirt') {
             topCol = isSnow ? '#cbd5e1' : (patterns.cobble || '#cdb680');
           } else if (g === 'evil') {
-            topCol = isSnow ? ((x + y) % 2 === 0 ? '#787e85' : '#686e75') : ((x + y) % 2 === 0 ? '#5c554f' : '#524b46');
+            topCol = isSnow ? ((x + y) % 2 === 0 ? '#787e85' : '#686e75') : (patterns.evil || ((x + y) % 2 === 0 ? '#5c554f' : '#524b46'));
           }
           const hPx = elev * ELEV_PX;
           const sideA = elev > 0 ? (isSnow ? '#94a3b8' : 'cliff') : (isSnow ? '#b8c8d8' : '#4a7a34');
@@ -592,9 +634,16 @@ window.Renderer = (function () {
       }
     }
 
-    // 3. Zones de feu au sol
+    // 3. Zones de feu au sol (avec flammes pixel art animées !)
     for (const f of state.fireZones) {
-      drawGroundCircle(ctx, f.x, f.y, f.radius, M.getElevationWorld(f.x, f.y), 'rgba(255, 110, 20, 0.34)', '#fb923c', 1.2);
+      const fElev = M.getElevationWorld(f.x, f.y);
+      drawGroundCircle(ctx, f.x, f.y, f.radius, fElev, 'rgba(255, 110, 20, 0.28)', '#fb923c', 1.2);
+      if (W && W.fire_vfx && W.fire_vfx.ready) {
+        const fp = project(f.x, f.y, fElev);
+        const frame = Math.floor(state.time * 10 + f.x) % 4;
+        const fs = Math.round(22 * camera.zoom);
+        ctx.drawImage(W.fire_vfx.img, (14 + frame) * 16, 2 * 16, 16, 16, Math.round(fp.x - fs * 0.5), Math.round(fp.y - fs * 0.75), fs, fs);
+      }
     }
 
     // 4. 6 Points Stratégiques à capturer
@@ -828,10 +877,16 @@ window.Renderer = (function () {
         ctx.arc(px, py, 4.5 * z, 0, Math.PI * 2);
         ctx.fill();
       } else if (p.type === 'fireball') {
-        ctx.fillStyle = '#ff6b1a';
-        ctx.beginPath();
-        ctx.arc(px, py, 4 * z, 0, Math.PI * 2);
-        ctx.fill();
+        if (W && W.fire_vfx && W.fire_vfx.ready) {
+          const ff = Math.floor(state.time * 14) % 4;
+          const fs = Math.round(16 * z);
+          ctx.drawImage(W.fire_vfx.img, (14 + ff) * 16, 0, 16, 16, Math.round(px - fs * 0.5), Math.round(py - fs * 0.5), fs, fs);
+        } else {
+          ctx.fillStyle = '#ff6b1a';
+          ctx.beginPath();
+          ctx.arc(px, py, 4 * z, 0, Math.PI * 2);
+          ctx.fill();
+        }
       } else {
         const arrowSh = window.Sprites.sheets && window.Sprites.sheets.arrow;
         if (arrowSh && arrowSh.ready) {
@@ -855,15 +910,30 @@ window.Renderer = (function () {
         const ip = project(e.x, e.y, M.getElevationWorld(e.x, e.y));
         const lift = (1 - ratio) * 18;
         ctx.globalAlpha = ratio;
-        ctx.fillStyle = '#4ade80';
-        ctx.font = 'bold 12px MedievalSharp, Georgia, serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('+', ip.x, ip.y - 12 - lift);
+        if (W && W.green_vfx && W.green_vfx.ready) {
+          const gf = Math.floor((1 - ratio) * 4) % 4;
+          const gs = Math.round(14 * z);
+          ctx.drawImage(W.green_vfx.img, (14 + gf) * 16, 0, 16, 16, Math.round(ip.x - gs * 0.5), Math.round(ip.y - 14 - lift - gs * 0.5), gs, gs);
+        } else {
+          ctx.fillStyle = '#4ade80';
+          ctx.font = 'bold 12px MedievalSharp, Georgia, serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('+', ip.x, ip.y - 12 - lift);
+        }
         ctx.globalAlpha = 1;
       } else if (e.type === 'splash' || e.type === 'fusion_burst' || e.type === 'rally_wave' || e.type === 'move_marker') {
         const rad = (e.radius || 16) * (1.15 - ratio * 0.45);
         ctx.globalAlpha = ratio;
         drawGroundCircle(ctx, e.x, e.y, rad, M.getElevationWorld(e.x, e.y), null, e.color || '#67e8f9', 2);
+        if ((e.type === 'splash' || e.type === 'fusion_burst') && W) {
+          const vImg = e.type === 'fusion_burst' ? W.purple_vfx : W.fire_vfx;
+          if (vImg && vImg.ready) {
+            const ip = project(e.x, e.y, M.getElevationWorld(e.x, e.y));
+            const vf = Math.min(5, Math.floor((1 - ratio) * 6));
+            const vs = Math.round(Math.max(18, (e.radius || 18) * 1.4) * z);
+            ctx.drawImage(vImg.img, (30 + vf) * 16, 16, 16, 16, Math.round(ip.x - vs * 0.5), Math.round(ip.y - vs * 0.55), vs, vs);
+          }
+        }
         ctx.globalAlpha = 1;
       }
     }

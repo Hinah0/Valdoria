@@ -1013,3 +1013,22 @@ button, input {
   line-height: 1.35;
 }
 
+/* === ICÔNES PIXEL ART MÉDIÉVALES (Shikashi Fantasy Icons v2 — grille 16x27) === */
+.px-icon {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  background-image: url("assets/ui/shikashi_icons.png");
+  background-size: 288px 486px;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  vertical-align: -3px;
+  flex-shrink: 0;
+}
+.px-gold    { background-position: -126px -216px; }
+.px-sword   { background-position: -162px -90px; }
+.px-shield  { background-position: -36px -108px; }
+.px-retreat { background-position: -90px -36px; }
+.px-helmet  { background-position: -54px -126px; }
+.px-forge   { background-position: -72px -72px; }
+
