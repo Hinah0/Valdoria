@@ -92,10 +92,13 @@ func _draw() -> void:
 			var mcol := Color(1.0, 0.52, 0.15) if reg.routed else Color(0.28, 0.72, 1.0)
 			draw_rect(Rect2(bx, by + 6, maxf(1.0, bar_w * clampf(reg.morale / 100.0, 0.0, 1.0)), 2.5), mcol)
 
-		# Badges tactiques (Garnison / Déroute / Rempart / Furtif / Hauteur)
+		# Badges tactiques (À Sec / Vétéran / Groupe / Garnison / Déroute / Rempart / Furtif / Hauteur)
 		var badge := ""
 		var bcol := Color(0.98, 0.82, 0.25)
-		if reg.garrison_tower_id != "":
+		if reg.max_ammo > 0.0 and reg.ammo < 0.5 and reg.team == "ally":
+			badge = "À SEC !"
+			bcol = Color(1.0, 0.28, 0.25)
+		elif reg.garrison_tower_id != "":
 			badge = "GARNISON"
 			bcol = Color(1.0, 0.92, 0.55)
 		elif reg.routed:
@@ -107,12 +110,42 @@ func _draw() -> void:
 		elif reg.cohesion_bonus and reg.team == "ally":
 			badge = "REMPART"
 			bcol = Color(0.98, 0.82, 0.28)
+		if reg.vet_level > 0 and reg.team == "ally":
+			badge = reg.get_vet_stars() + (" " + badge if badge != "" else "")
+		if reg.control_group > 0 and reg.team == "ally":
+			badge = ("[G%d] " % reg.control_group) + badge
 		var elev: int = main_ref.world.get_elevation_level(reg.position.x, reg.position.z)
 		if elev > 0 and reg.team == "ally":
 			badge = (badge + " " if badge != "" else "") + ("^^" if elev == 2 else "^")
 		if badge != "":
 			var bsz := font.get_string_size(badge, HORIZONTAL_ALIGNMENT_CENTER, -1, 11)
 			draw_string(font, Vector2(sp.x - bsz.x * 0.5, by - 9), badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, bcol)
+
+	# 2b. Prévisualisation de la Ligne de Front glissée (Ctrl + Clic droit glissé)
+	if main_ref.frontline_dragging:
+		var fp1: Vector3 = main_ref.frontline_world_start + Vector3(0, 0.45, 0)
+		var fp2: Vector3 = main_ref.frontline_world_end + Vector3(0, 0.45, 0)
+		var span := fp2 - fp1
+		span.y = 0.0
+		if span.length() >= 2.0 and not cam.is_position_behind(fp1) and not cam.is_position_behind(fp2):
+			var sp1 := cam.unproject_position(fp1)
+			var sp2 := cam.unproject_position(fp2)
+			draw_line(sp1, sp2, Color(1.0, 0.86, 0.28, 0.95), 3.0)
+			var ldir := span.normalized()
+			var fdir := Vector3(-ldir.z, 0.0, ldir.x).normalized()
+			var sel_cnt := 0
+			for r in main_ref.regiments:
+				if r.alive and r.team == "ally" and r.selected:
+					sel_cnt += 1
+			for i in range(maxi(1, sel_cnt)):
+				var t := 0.5 if sel_cnt <= 1 else float(i) / float(sel_cnt - 1)
+				var wp := fp1.lerp(fp2, t)
+				var tip := wp + fdir * 3.2
+				if not cam.is_position_behind(wp) and not cam.is_position_behind(tip):
+					var sw := cam.unproject_position(wp)
+					var stp := cam.unproject_position(tip)
+					draw_circle(sw, 5.0, Color(1.0, 0.86, 0.28, 0.95))
+					draw_line(sw, stp, Color(0.45, 0.95, 1.0, 0.95), 2.5)
 
 	# 2b. Barres de PV des Tours de Guet endommagées
 	for tw in main_ref.world.towers:

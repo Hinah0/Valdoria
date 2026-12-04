@@ -66,6 +66,9 @@ var left_dragging := false
 var right_drag_start := Vector2.ZERO
 var right_dragging := false
 var right_moved := false
+var frontline_dragging := false
+var frontline_world_start := Vector3.ZERO
+var frontline_world_end := Vector3.ZERO
 var inspected_enemy: Regiment3D = null
 
 # Références UI
@@ -243,10 +246,14 @@ func _begin_round(rnum: int) -> void:
 				regiments[i].queue_free()
 			regiments.remove_at(i)
 
-	# Soigne légèrement les survivants alliés entre les manches
+	# Soigne légèrement les survivants alliés entre les manches, recharge 100% Munitions/Mana & +45 XP survie !
 	for r in regiments:
 		if r.team == "ally" and r.alive:
 			r.heal_and_revive(65.0)
+			if r.max_ammo > 0.0:
+				r.ammo = r.max_ammo
+			if r.add_xp(45.0):
+				_show_banner("PROMOTION : %s passe Vétéran %s !" % [r.def["name"], r.get_vet_stars()], 2.8)
 
 	_spawn_round_enemies(round_num)
 	draft_overlay.visible = false
@@ -516,12 +523,17 @@ func _update_capture_points(delta: float) -> void:
 			if cp["progress"] >= 100.0 and cp["owner"] != "ally":
 				cp["owner"] = "ally"
 				_set_cp_color(cp, Color(0.25, 0.62, 1.0))
-				_show_banner("Point capturé : %s !" % cp["name"], 2.5)
+				_show_banner("Point capturé (Dépôt Avancé) : %s (+1,2 Or/s & Ravitaillement) !" % cp["name"], 2.5)
 		elif enemies > allies:
 			cp["progress"] = maxf(-100.0, cp["progress"] - 24.0 * delta)
 			if cp["progress"] <= -100.0 and cp["owner"] != "enemy":
 				cp["owner"] = "enemy"
 				_set_cp_color(cp, Color(0.95, 0.25, 0.25))
+		# Les points stratégiques alliés font office de Dépôts Avancés (rechargent flèches/mana) !
+		if cp["owner"] == "ally":
+			for r in regiments:
+				if r.alive and r.team == "ally" and r.max_ammo > 0.0 and r.position.distance_squared_to(cp["pos"]) <= 144.0:
+					r.refill_ammo(1.25 * delta)
 
 func _set_cp_color(cp: Dictionary, col: Color) -> void:
 	var rmat: StandardMaterial3D = cp["ring_mat"]
@@ -601,9 +613,11 @@ func _update_regiments_combat(delta: float) -> void:
 		if r.def.get("is_healer", false) or r.def.get("is_logistics", false):
 			var hrad := float(r.def.get("heal_radius", 11.5)) * (1.3 if (r.type_id == "healer" and unlocked_passives.has("hea_sanctuary")) else 1.0)
 			var hrate := float(r.def.get("heal_per_sec", 18.0)) * (1.5 if (r.type_id == "healer" and unlocked_passives.has("hea_sanctuary")) else 1.0)
+			var ammo_rate := 3.8 if r.def.get("is_logistics", false) else 1.6
 			for a in regiments:
 				if a.alive and a.team == r.team and a != r and a.position.distance_to(r.position) <= hrad:
 					a.morale = minf(100.0, a.morale + 14.0 * delta)
+					a.refill_ammo(ammo_rate * delta)
 					if a.heal_and_revive(hrate * delta) and randf() < delta * 2.2:
 						Effects3D.spawn_heal_sparkle(fx_root, a.position)
 			if r.def.get("is_logistics", false):
@@ -678,8 +692,9 @@ func _update_regiments_combat(delta: float) -> void:
 					r.position = Vector3(nx, lerpf(r.position.y, world.get_height_at(nx, nz), clampf(delta * 10.0, 0.0, 1.0)), nz)
 					moving = true
 
-		# En garnison, seules les unités à distance tirent depuis le sommet de la tour !
-		var can_fire_here: bool = (r.garrison_tower_id == "") or bool(r.def.get("ranged", false))
+		# En garnison, seules les unités à distance tirent ; les unités à sec de munitions ne tirent plus !
+		var has_ammo: bool = (r.max_ammo <= 0.0) or (r.ammo >= 0.5)
+		var can_fire_here: bool = has_ammo and ((r.garrison_tower_id == "") or bool(r.def.get("ranged", false)))
 		if target and can_fire_here and r.position.distance_to(target.position) <= eff_range + 1.8:
 			var look_dir := target.position - r.position
 			look_dir.y = 0.0
@@ -761,12 +776,17 @@ func _fire_soldier_attack(attacker: Regiment3D, s: Dictionary, target: Regiment3
 		attacker.stealth_reveal_timer = 3.5
 		attacker.is_stealthed = false
 
-	var cd_mult := 1.0
+	var cd_mult := 1.0 * attacker.get_vet_cd_mult()
 	if attacker.team == "ally":
 		if attacker.type_id == "archer" and unlocked_passives.has("arc_quickdraw"):
 			cd_mult *= 0.78
 		if attacker.cohesion_bonus and attacker.type_id == "archer":
 			cd_mult *= 0.85
+		if attacker.max_ammo > 0.0:
+			var cost_per_shot := 1.0 / maxf(1.0, float(attacker.def["count"]) * 0.5)
+			attacker.ammo = maxf(0.0, attacker.ammo - cost_per_shot)
+		if attacker.add_xp(5.5):
+			_show_banner("PROMOTION : %s passe Vétéran %s !" % [attacker.def["name"], attacker.get_vet_stars()], 2.6)
 	if attacker.frost_timer > 0.0:
 		cd_mult *= 1.55
 	s["cd"] = float(attacker.def.get("cooldown", 1.1)) * cd_mult * randf_range(0.92, 1.08)
@@ -843,6 +863,8 @@ func _fire_soldier_attack(attacker: Regiment3D, s: Dictionary, target: Regiment3
 			target.apply_damage(dmg, armor_b, anti, false, flank_mult, morale_shock)
 			if not target.alive and target.team == "enemy":
 				_add_gold_capped(float(target.def.get("bounty", 35)))
+				if attacker.add_xp(45.0):
+					_show_banner("PROMOTION : %s passe Vétéran %s !" % [attacker.def["name"], attacker.get_vet_stars()], 2.6)
 
 func _update_projectiles(delta: float) -> void:
 	for i in range(projectiles.size() - 1, -1, -1):
@@ -1029,7 +1051,18 @@ func _apply_relic(card_id: String) -> void:
 # --- ENTRÉES SOURIS & CLAVIER (Sélection, Clic droit Ordres + Shift File, Clic droit glissé 360°) ---
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed:
-		match event.keycode:
+		var ke := event as InputEventKey
+		if ke.ctrl_pressed:
+			match ke.keycode:
+				KEY_1: _assign_control_group(1); return
+				KEY_2: _assign_control_group(2); return
+				KEY_3: _assign_control_group(3); return
+				KEY_4: _assign_control_group(4); return
+		match ke.keycode:
+			KEY_F1: _select_control_group(1)
+			KEY_F2: _select_control_group(2)
+			KEY_F3: _select_control_group(3)
+			KEY_F4: _select_control_group(4)
 			KEY_1: _set_selected_stance("attack")
 			KEY_2: _set_selected_stance("defend")
 			KEY_3: _set_selected_stance("retreat")
@@ -1092,11 +1125,20 @@ func _unhandled_input(event: InputEvent) -> void:
 					pending_build_type = ""
 					_show_banner("Placement de bâtiment annulé.", 1.5)
 					return
+				if mb.ctrl_pressed and rts_cam.view_zone == "front" and not _get_selected_allies().is_empty():
+					frontline_dragging = true
+					frontline_world_start = rts_cam.screen_to_ground(mb.position, world)
+					frontline_world_end = frontline_world_start
+					return
 				right_drag_start = mb.position
 				right_dragging = true
 				right_moved = false
 			else:
-				if right_dragging:
+				if frontline_dragging:
+					frontline_dragging = false
+					frontline_world_end = rts_cam.screen_to_ground(mb.position, world)
+					_issue_frontline_order(frontline_world_start, frontline_world_end, mb.shift_pressed)
+				elif right_dragging:
 					right_dragging = false
 					if not right_moved:
 						_issue_right_click_order(mb.position, mb.shift_pressed)
@@ -1107,11 +1149,59 @@ func _unhandled_input(event: InputEvent) -> void:
 			var tl := Vector2(minf(left_drag_start.x, mm.position.x), minf(left_drag_start.y, mm.position.y))
 			var sz := (mm.position - left_drag_start).abs()
 			overlay_2d.drag_rect = Rect2(tl, sz)
+		if frontline_dragging:
+			frontline_world_end = rts_cam.screen_to_ground(mm.position, world)
 		if right_dragging:
 			if mm.position.distance_to(right_drag_start) > 8.0:
 				right_moved = true
 			if right_moved:
 				rts_cam.rotate_by_drag(mm.relative)
+
+func _assign_control_group(gid: int) -> void:
+	var sel := _get_selected_allies()
+	if sel.is_empty():
+		return
+	for r in regiments:
+		if r.control_group == gid:
+			r.control_group = 0
+	for r in sel:
+		r.control_group = gid
+	sfx.play("order")
+	_show_banner("Groupe [G%d] assigné (%d régiment(s)) — Rappel : F%d ou bouton G%d" % [gid, sel.size(), gid, gid], 2.4)
+	_refresh_hud()
+
+func _select_control_group(gid: int) -> void:
+	var found: Array[Regiment3D] = []
+	for r in regiments:
+		if r.alive and r.team == "ally" and r.control_group == gid:
+			found.append(r)
+	if found.is_empty():
+		return
+	inspected_enemy = null
+	for r in regiments:
+		r.set_selected(r.control_group == gid and r.alive and r.team == "ally")
+	sfx.play("select")
+	_refresh_hud()
+
+func _issue_frontline_order(p1: Vector3, p2: Vector3, append_queue: bool) -> void:
+	var sel := _get_selected_allies()
+	if sel.is_empty():
+		return
+	var span := p2 - p1
+	span.y = 0.0
+	if span.length() < 2.5:
+		return
+	# Orientation perpendiculaire à la ligne glissée (façon Total War / Broken Arrow) !
+	var line_dir := span.normalized()
+	var face_dir := Vector3(-line_dir.z, 0.0, line_dir.x).normalized()
+	var n := sel.size()
+	for i in range(n):
+		var t := 0.5 if n == 1 else float(i) / float(n - 1)
+		var pos := p1.lerp(p2, t)
+		sel[i].issue_move(pos, world, append_queue)
+		sel[i].facing = face_dir
+	sfx.play("order")
+	_show_banner("Ligne de front déployée (%d régiments orientés) !" % n, 2.0)
 
 func _finish_left_selection(p1: Vector2, p2: Vector2, shift: bool) -> void:
 	var box := Rect2(Vector2(minf(p1.x, p2.x), minf(p1.y, p2.y)), (p2 - p1).abs())
@@ -1286,7 +1376,7 @@ func _get_eff_range(r: Regiment3D) -> float:
 	return base
 
 func _get_eff_damage(r: Regiment3D) -> float:
-	var dmg := float(r.def.get("damage", 15.0))
+	var dmg := float(r.def.get("damage", 15.0)) * r.get_vet_dmg_mult()
 	var fdef: Dictionary = GameData.FORMATIONS.get(r.formation, GameData.FORMATIONS["standard"])
 	dmg *= float(fdef.get("dmg_mult", 1.0))
 	if r.stance == "attack":
@@ -1552,6 +1642,15 @@ func _build_ui() -> void:
 
 	lbl_ambiance = Label.new()
 	top_hb.add_child(lbl_ambiance)
+
+	# Pastilles rapides de Groupes de Contrôle (Ctrl+1..4 pour assigner, F1..F4 ou clic pour rappeler)
+	for gidx in [1, 2, 3, 4]:
+		var gb := Button.new()
+		gb.text = "G%d" % gidx
+		gb.tooltip_text = "Groupe %d (Ctrl+%d pour assigner, F%d ou clic pour sélectionner)" % [gidx, gidx, gidx]
+		var gid_c: int = gidx
+		gb.pressed.connect(func(): _select_control_group(gid_c))
+		top_hb.add_child(gb)
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2375,16 +2474,23 @@ func _refresh_hud() -> void:
 		_update_portrait_3d(lead.type_id)
 		portrait_hp_bar.value = 100.0 * float(st["hp"]) / maxf(1.0, float(st["max_hp"]))
 		portrait_hp_lbl.text = "%d/%d • %d%%" % [int(st["hp"]), int(st["max_hp"]), int(lead.morale)]
-		lbl_sel_name.text = "%s  x%d" % [lead.def["name"], st["alive_count"]]
+		var vet_str := (" " + lead.get_vet_stars()) if lead.vet_level > 0 else ""
+		lbl_sel_name.text = "%s%s  x%d" % [lead.def["name"], vet_str, st["alive_count"]]
 		var tags: Array[String] = []
+		if lead.control_group > 0: tags.append("G%d" % lead.control_group)
 		if lead.cohesion_bonus: tags.append("REMPART")
 		if lead.is_stealthed: tags.append("FURTIF")
 		if lead.hold_fire: tags.append("FEU OFF")
 		if lead.garrison_tower_id != "": tags.append("GARNISON")
 		portrait_badge.text = " • ".join(tags) if not tags.is_empty() else GameData.FORMATIONS[lead.formation]["name"]
 		portrait_badge.add_theme_color_override("font_color", Color(0.75, 0.92, 1.0))
-		lbl_sel_stats.text = "ATQ %d  |  Portée %.0fm  |  Armure %d%%\n%s" % [
-			int(_get_eff_damage(lead)), _get_eff_range(lead), int(float(lead.def.get("armor", 0.1)) * 100.0), lead.def["role"]
+		var ammo_line := ""
+		if lead.max_ammo > 0.0:
+			var a_stat := "À SEC ! (Chariot/Dépôt)" if lead.ammo < 0.5 else ("%d/%d" % [int(ceil(lead.ammo)), int(lead.max_ammo)])
+			ammo_line = "\n%s : %s" % [lead.ammo_label, a_stat]
+		var vet_line := ("\nVétéran %s (+%d%% ATQ)" % [lead.get_vet_stars(), lead.vet_level * 12]) if lead.vet_level > 0 else ""
+		lbl_sel_stats.text = "ATQ %d  |  Portée %.0fm  |  Armure %d%%%s%s" % [
+			int(_get_eff_damage(lead)), _get_eff_range(lead), int(float(lead.def.get("armor", 0.1)) * 100.0), ammo_line, vet_line
 		]
 		btn_exit_garrison.disabled = lead.garrison_tower_id == ""
 		btn_stop_unit.disabled = false

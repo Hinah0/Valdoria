@@ -19,6 +19,12 @@ var stance: String = "defend" # "attack" | "defend" | "retreat"
 var formation: String = "standard" # "standard" | "shieldwall" | "wedge" | "loose"
 var facing: Vector3 = Vector3(1.0, 0.0, 0.0)
 var hold_fire: bool = false
+var ammo: float = 0.0
+var max_ammo: float = 0.0
+var ammo_label: String = ""
+var xp: float = 0.0
+var vet_level: int = 0 # 0..3 (★ / ★★ / ★★★)
+var control_group: int = 0 # 0 = aucun, 1..4 = Ctrl+1..4
 var selected: bool = false
 var alive: bool = true
 
@@ -73,6 +79,18 @@ func setup(id: int, p_type_id: String, start_pos: Vector3, p_stance: String, wor
 	def = GameData.UNITS[type_id]
 	team = def["team"]
 	stance = p_stance
+	facing = Vector3(1.0, 0.0, 0.0) if team == "ally" else Vector3(-1.0, 0.0, 0.0)
+	# Initialisation Munitions / Mana (façon Broken Arrow) pour les unités à distance alliées
+	if team == "ally" and bool(def.get("ranged", false)):
+		if type_id == "trebuchet":
+			max_ammo = 10.0; ammo_label = "Boulets"
+		elif type_id == "mage" or type_id == "grand_archmage":
+			max_ammo = 16.0; ammo_label = "Mana"
+		elif type_id == "sniper":
+			max_ammo = 18.0; ammo_label = "Carreaux"
+		else:
+			max_ammo = 24.0; ammo_label = "Flèches"
+		ammo = max_ammo
 	position = Vector3(start_pos.x, world.get_height_at(start_pos.x, start_pos.z), start_pos.z)
 
 	var count: int = def["count"]
@@ -441,6 +459,35 @@ func set_formation(form: String) -> void:
 		if is_instance_valid(sn):
 			sn.position = off
 
+func get_vet_stars() -> String:
+	if vet_level >= 3: return "★★★"
+	if vet_level == 2: return "★★"
+	if vet_level == 1: return "★"
+	return ""
+
+func get_vet_dmg_mult() -> float:
+	return 1.0 + vet_level * 0.12
+
+func get_vet_cd_mult() -> float:
+	return 1.0 - vet_level * 0.07
+
+func add_xp(amount: float) -> bool:
+	if team != "ally" or vet_level >= 3:
+		return false
+	xp += amount
+	var new_lvl := 3 if xp >= 420.0 else (2 if xp >= 220.0 else (1 if xp >= 90.0 else 0))
+	if new_lvl > vet_level:
+		vet_level = new_lvl
+		morale = minf(100.0, morale + 25.0)
+		return true
+	return false
+
+func refill_ammo(amount: float) -> bool:
+	if max_ammo <= 0.0 or ammo >= max_ammo:
+		return false
+	ammo = minf(max_ammo, ammo + amount)
+	return true
+
 func apply_damage(raw_dmg: float, armor_bonus: float, is_monster_bonus: float = 1.0, is_splash: bool = false, flank_mult: float = 1.0, extra_morale_hit: float = 0.0) -> void:
 	var living: Array[Dictionary] = []
 	for s in soldiers:
@@ -455,7 +502,8 @@ func apply_damage(raw_dmg: float, armor_bonus: float, is_monster_bonus: float = 
 	var form_armor := float(fdef.get("armor", 0.0))
 	var coh_armor := 0.15 if (cohesion_bonus and (type_id == "infantry" or type_id == "pikeman" or type_id == "royal_guard")) else 0.0
 	var gar_armor := 0.45 if garrison_tower_id != "" else 0.0
-	var total_armor := clampf(float(def.get("armor", 0.1)) + stance_armor + form_armor + armor_bonus + coh_armor + gar_armor, 0.0, 0.88)
+	var vet_armor := vet_level * 0.05
+	var total_armor := clampf(float(def.get("armor", 0.1)) + stance_armor + form_armor + armor_bonus + coh_armor + gar_armor + vet_armor, 0.0, 0.88)
 	var eff_flank := 1.0 if bool(fdef.get("flank_immune", false)) else flank_mult
 	var splash_mult := float(fdef.get("splash_taken", 1.0)) if is_splash else 1.0
 	var dmg := maxf(1.0, raw_dmg * is_monster_bonus * eff_flank * splash_mult * (1.0 - total_armor))
