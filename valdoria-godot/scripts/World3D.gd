@@ -75,6 +75,24 @@ func is_on_gold_vein(pos: Vector3) -> bool:
 			return true
 	return false
 
+var _gltf_cache: Dictionary = {}
+
+func _spawn_gltf(path: String, sc: float = 1.0, rot_y_deg: float = 0.0) -> Node3D:
+	if not ResourceLoader.exists(path):
+		return null
+	var packed: PackedScene = _gltf_cache.get(path, null)
+	if packed == null:
+		packed = load(path) as PackedScene
+		if packed:
+			_gltf_cache[path] = packed
+	if packed == null:
+		return null
+	var inst := packed.instantiate() as Node3D
+	if inst:
+		inst.scale = Vector3.ONE * sc
+		inst.rotation_degrees.y = rot_y_deg
+	return inst
+
 func _build_domaine_and_portals() -> void:
 	# Plateau 3D verdoyant du Domaine (arrière-plan Intendance)
 	var base := MeshInstance3D.new()
@@ -117,12 +135,20 @@ func _build_domaine_and_portals() -> void:
 	gold_mat.metallic = 0.75
 	gold_mat.roughness = 0.25
 	for v in GOLD_VEINS:
+		var chest := _spawn_gltf("res://assets/models/dungeon/chest_gold.gltf", 1.15, 25.0)
+		if chest:
+			chest.position = v + Vector3(0.0, 0.0, 0.0)
+			props_root.add_child(chest)
+		var coins := _spawn_gltf("res://assets/models/dungeon/coin_stack_large.gltf", 1.25, -18.0)
+		if coins:
+			coins.position = v + Vector3(1.25, 0.0, 0.7)
+			props_root.add_child(coins)
 		for k in range(3):
 			var crystal := MeshInstance3D.new()
 			var cm := BoxMesh.new()
-			cm.size = Vector3(1.1, 1.4 + k * 0.35, 1.1)
+			cm.size = Vector3(0.95, 1.2 + k * 0.3, 0.95)
 			crystal.mesh = cm
-			crystal.position = v + Vector3((k - 1) * 1.0, 0.65, (k % 2) * 0.7 - 0.3)
+			crystal.position = v + Vector3((k - 1) * 1.1, 0.55, (k % 2) * 0.8 - 0.55)
 			crystal.rotation_degrees = Vector3(8 * k, 28 * k, -6 * k)
 			crystal.material_override = gold_mat
 			props_root.add_child(crystal)
@@ -130,30 +156,70 @@ func _build_domaine_and_portals() -> void:
 	# Les 2 Portails Arcaniques 3D (Domaine <-> Front)
 	_build_arcane_portal(DOMAINE_PORTAL_POS)
 	_build_arcane_portal(FRONT_PORTAL_POS)
+	_build_citadels_and_village()
+
+func _build_citadels_and_village() -> void:
+	# Citadelle Alliée & Village médiéval à l'Ouest du Front
+	var ally_castle := _spawn_gltf("res://assets/models/medieval/building_castle_blue.gltf", 4.4, 90.0)
+	if ally_castle:
+		ally_castle.position = Vector3(8.5, get_height_at(8.5, 38.0), 38.0)
+		props_root.add_child(ally_castle)
+	for hp in [[10.5, 29.0, 45.0], [11.0, 47.0, -35.0]]:
+		var home := _spawn_gltf("res://assets/models/medieval/building_home_A_blue.gltf", 2.8, float(hp[2]))
+		if home:
+			home.position = Vector3(float(hp[0]), get_height_at(float(hp[0]), float(hp[1])), float(hp[1]))
+			props_root.add_child(home)
+	var mill := _spawn_gltf("res://assets/models/medieval/building_windmill_blue.gltf", 3.0, 20.0)
+	if mill:
+		mill.position = Vector3(9.5, get_height_at(9.5, 22.0), 22.0)
+		props_root.add_child(mill)
+
+	# Forteresse Sombre Ennemie à l'Est du Front
+	var enemy_castle := _spawn_gltf("res://assets/models/medieval/building_castle_red.gltf", 4.8, -90.0)
+	if enemy_castle:
+		enemy_castle.position = Vector3(111.5, get_height_at(111.5, 38.0), 38.0)
+		props_root.add_child(enemy_castle)
+	for bz in [32.0, 44.0]:
+		var ban := _spawn_gltf("res://assets/models/dungeon/banner_red.gltf", 1.8, -90.0)
+		if ban:
+			ban.position = Vector3(106.5, get_height_at(106.5, bz), bz)
+			props_root.add_child(ban)
 
 func _build_arcane_portal(pos: Vector3) -> void:
 	var root := Node3D.new()
 	root.position = Vector3(pos.x, get_height_at(pos.x, pos.z) if pos.x > 0.0 else 0.0, pos.z)
 	props_root.add_child(root)
 
-	var stone_mat := StandardMaterial3D.new()
-	stone_mat.albedo_color = Color(0.36, 0.38, 0.46)
-	for side in [-2.0, 2.0]:
-		var pillar := MeshInstance3D.new()
-		var pm := BoxMesh.new()
-		pm.size = Vector3(1.1, 5.2, 1.1)
-		pillar.mesh = pm
-		pillar.position = Vector3(0, 2.6, side)
-		pillar.material_override = stone_mat
-		root.add_child(pillar)
-
-	var arch := MeshInstance3D.new()
-	var am := BoxMesh.new()
-	am.size = Vector3(1.2, 0.9, 5.4)
-	arch.mesh = am
-	arch.position = Vector3(0, 5.4, 0)
-	arch.material_override = stone_mat
-	root.add_child(arch)
+	var arch_gltf := _spawn_gltf("res://assets/models/dungeon/wall_arched.gltf", 1.55, 90.0)
+	if arch_gltf:
+		root.add_child(arch_gltf)
+		for side in [-2.3, 2.3]:
+			var pil := _spawn_gltf("res://assets/models/dungeon/pillar_decorated.gltf", 1.25, 0.0)
+			if pil:
+				pil.position = Vector3(0.0, 0.0, side)
+				root.add_child(pil)
+			var tch := _spawn_gltf("res://assets/models/dungeon/torch_lit.gltf", 1.2, 0.0)
+			if tch:
+				tch.position = Vector3(0.85, 2.8, side)
+				root.add_child(tch)
+	else:
+		var stone_mat := StandardMaterial3D.new()
+		stone_mat.albedo_color = Color(0.36, 0.38, 0.46)
+		for side in [-2.0, 2.0]:
+			var pillar := MeshInstance3D.new()
+			var pm := BoxMesh.new()
+			pm.size = Vector3(1.1, 5.2, 1.1)
+			pillar.mesh = pm
+			pillar.position = Vector3(0, 2.6, side)
+			pillar.material_override = stone_mat
+			root.add_child(pillar)
+		var arch := MeshInstance3D.new()
+		var am := BoxMesh.new()
+		am.size = Vector3(1.2, 0.9, 5.4)
+		arch.mesh = am
+		arch.position = Vector3(0, 5.4, 0)
+		arch.material_override = stone_mat
+		root.add_child(arch)
 
 	var vortex := MeshInstance3D.new()
 	var vm := TorusMesh.new()
@@ -182,6 +248,22 @@ func spawn_domain_building_mesh(type_id: String, pos: Vector3) -> Node3D:
 	var root := Node3D.new()
 	root.position = Vector3(pos.x, 0.0, pos.z)
 	props_root.add_child(root)
+
+	var model_map := {
+		"mine": "res://assets/models/medieval/building_mine_blue.gltf",
+		"barracks": "res://assets/models/medieval/building_barracks_blue.gltf",
+		"archery": "res://assets/models/medieval/building_archeryrange_blue.gltf",
+		"stables": "res://assets/models/medieval/building_blacksmith_blue.gltf",
+		"mage_tower": "res://assets/models/medieval/building_tower_B_blue.gltf",
+		"siege_shop": "res://assets/models/medieval/building_tower_catapult_blue.gltf",
+		"chapel": "res://assets/models/medieval/building_church_blue.gltf",
+	}
+	var mpath: String = model_map.get(type_id, "")
+	if mpath != "":
+		var b_gltf := _spawn_gltf(mpath, 3.1 if type_id == "mage_tower" else 2.85, 90.0)
+		if b_gltf:
+			root.add_child(b_gltf)
+			return root
 
 	var roof_colors := {
 		"mine": Color(0.88, 0.68, 0.16),
@@ -595,27 +677,36 @@ func _build_towers() -> void:
 		root.position = p
 		props_root.add_child(root)
 
-		var body := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = Vector3(3.8, 6.2, 3.8)
-		body.mesh = box
-		body.position.y = 3.1
-		body.material_override = stone_mat
-		root.add_child(body)
+		var tw_path := "res://assets/models/medieval/building_tower_A_blue.gltf" if s["team"] == "ally" else "res://assets/models/medieval/building_tower_A_red.gltf"
+		var tw_gltf := _spawn_gltf(tw_path, 3.6, 90.0 if s["team"] == "ally" else -90.0)
+		if tw_gltf:
+			root.add_child(tw_gltf)
+			var tch := _spawn_gltf("res://assets/models/dungeon/torch_lit.gltf", 1.15, 0.0)
+			if tch:
+				tch.position = Vector3(0.0, 3.8, 2.0)
+				root.add_child(tch)
+		else:
+			var body := MeshInstance3D.new()
+			var box := BoxMesh.new()
+			box.size = Vector3(3.8, 6.2, 3.8)
+			body.mesh = box
+			body.position.y = 3.1
+			body.material_override = stone_mat
+			root.add_child(body)
 
-		var roof := MeshInstance3D.new()
-		var cone := CylinderMesh.new()
-		cone.top_radius = 0.1
-		cone.bottom_radius = 2.9
-		cone.height = 3.4
-		cone.radial_segments = 4
-		roof.mesh = cone
-		roof.rotation_degrees.y = 45.0
-		roof.position.y = 7.9
-		var rmat := StandardMaterial3D.new()
-		rmat.albedo_color = Color(0.18, 0.36, 0.68) if s["team"] == "ally" else Color(0.62, 0.14, 0.16)
-		roof.material_override = rmat
-		root.add_child(roof)
+			var roof := MeshInstance3D.new()
+			var cone := CylinderMesh.new()
+			cone.top_radius = 0.1
+			cone.bottom_radius = 2.9
+			cone.height = 3.4
+			cone.radial_segments = 4
+			roof.mesh = cone
+			roof.rotation_degrees.y = 45.0
+			roof.position.y = 7.9
+			var rmat := StandardMaterial3D.new()
+			rmat.albedo_color = Color(0.18, 0.36, 0.68) if s["team"] == "ally" else Color(0.62, 0.14, 0.16)
+			roof.material_override = rmat
+			root.add_child(roof)
 
 		# Torche chaude (superbe en ambiance Nuit !)
 		var torch := OmniLight3D.new()
@@ -658,30 +749,44 @@ func _build_forests() -> void:
 			var tree := Node3D.new()
 			tree.position = Vector3(tx, ty, tz)
 			var sc := rng.randf_range(0.85, 1.35)
-			tree.scale = Vector3.ONE * sc
 			props_root.add_child(tree)
 
-			var trunk := MeshInstance3D.new()
-			var tcyl := CylinderMesh.new()
-			tcyl.top_radius = 0.18
-			tcyl.bottom_radius = 0.28
-			tcyl.height = 1.8
-			trunk.mesh = tcyl
-			trunk.position.y = 0.9
-			trunk.material_override = trunk_mat
-			tree.add_child(trunk)
+			var tpath := "res://assets/models/medieval/trees_A_large.gltf" if (i % 2 == 0) else "res://assets/models/medieval/trees_B_large.gltf"
+			var t_gltf := _spawn_gltf(tpath, 2.35 * sc, rng.randf_range(0.0, 360.0))
+			if t_gltf:
+				tree.add_child(t_gltf)
+			else:
+				tree.scale = Vector3.ONE * sc
+				var trunk := MeshInstance3D.new()
+				var tcyl := CylinderMesh.new()
+				tcyl.top_radius = 0.18
+				tcyl.bottom_radius = 0.28
+				tcyl.height = 1.8
+				trunk.mesh = tcyl
+				trunk.position.y = 0.9
+				trunk.material_override = trunk_mat
+				tree.add_child(trunk)
 
-			var crown := MeshInstance3D.new()
-			var cmesh := CylinderMesh.new()
-			cmesh.top_radius = 0.05
-			cmesh.bottom_radius = 1.45
-			cmesh.height = 3.2
-			crown.mesh = cmesh
-			crown.position.y = 3.1
-			crown.material_override = leaf_mat
-			tree.add_child(crown)
+				var crown := MeshInstance3D.new()
+				var cmesh := CylinderMesh.new()
+				cmesh.top_radius = 0.05
+				cmesh.bottom_radius = 1.45
+				cmesh.height = 3.2
+				crown.mesh = cmesh
+				crown.position.y = 3.1
+				crown.material_override = leaf_mat
+				tree.add_child(crown)
 
 			trees.append({"node": tree, "pos": Vector3(tx, ty, tz), "burned": false})
+		# Quelques rochers KayKit en lisière de forêt
+		var rx := rng.randf_range(g.position.x, g.position.x + g.size.x)
+		var rz := rng.randf_range(g.position.y, g.position.y + g.size.y)
+		if not is_water_at(rx, rz):
+			var rpath := "res://assets/models/medieval/rock_single_A.gltf" if (rng.randi() % 2 == 0) else "res://assets/models/medieval/rock_single_B.gltf"
+			var r_gltf := _spawn_gltf(rpath, rng.randf_range(1.8, 2.6), rng.randf_range(0.0, 360.0))
+			if r_gltf:
+				r_gltf.position = Vector3(rx, get_height_at(rx, rz), rz)
+				props_root.add_child(r_gltf)
 
 func _setup_snow_particles() -> void:
 	snow_particles = GPUParticles3D.new()
