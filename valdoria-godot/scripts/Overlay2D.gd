@@ -126,7 +126,41 @@ func _draw() -> void:
 		draw_rect(Rect2(tsp.x - 24, tsp.y - 4, 48, 7), Color(0.08, 0.06, 0.04, 0.9))
 		draw_rect(Rect2(tsp.x - 23, tsp.y - 3, maxf(2.0, 46.0 * tratio), 5), Color(0.96, 0.62, 0.12))
 
-	# 2c. Pings tactiques Coop
+	# 2c. Étiquettes des Portails 3D & Bâtiments du Domaine (PAUSE / ACTIF)
+	for pinfo in [[BattleWorld3D.DOMAINE_PORTAL_POS, "PORTAIL VERS LE FRONT"], [BattleWorld3D.FRONT_PORTAL_POS, "PORTAIL DES RENFORTS"]]:
+		var pp3: Vector3 = pinfo[0] + Vector3(0, 6.2, 0)
+		if not cam.is_position_behind(pp3):
+			var psp := cam.unproject_position(pp3)
+			var ptxt: String = pinfo[1]
+			var psz := font.get_string_size(ptxt, HORIZONTAL_ALIGNMENT_CENTER, -1, 12)
+			draw_rect(Rect2(psp.x - psz.x * 0.5 - 6, psp.y - 12, psz.x + 12, 16), Color(0.10, 0.05, 0.18, 0.88))
+			draw_string(font, Vector2(psp.x - psz.x * 0.5, psp.y), ptxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.55, 0.90, 1.0))
+
+	for b in main_ref.domain_buildings:
+		var bpos: Vector3 = b.get("pos", Vector3.ZERO) + Vector3(0, 5.4, 0)
+		if bpos.x >= 0.0 or cam.is_position_behind(bpos):
+			continue
+		var bsp := cam.unproject_position(bpos)
+		var bdef: Dictionary = main_ref._get_domain_def(b["type_id"])
+		var btxt := ""
+		var bcol := Color(1.0, 0.86, 0.35)
+		if bdef.get("produces", "") != "":
+			if b["paused"]:
+				btxt = "%s [PAUSE]" % bdef["name"]
+				bcol = Color(1.0, 0.72, 0.25)
+			else:
+				var pct := int(100.0 * float(b["progress"]) / maxf(1.0, float(bdef["interval"])))
+				btxt = "%s (%d%%)" % [bdef["name"], pct]
+				bcol = Color(0.45, 0.85, 1.0)
+		else:
+			var on_v: bool = main_ref.world.is_on_gold_vein(b.get("pos", Vector3.ZERO))
+			var rate := float(bdef.get("gold_per_sec", 0.0)) * (1.5 if on_v else 1.0)
+			btxt = "+%.1f Or/s%s" % [rate, " ★" if on_v else ""]
+		var bsz := font.get_string_size(btxt, HORIZONTAL_ALIGNMENT_CENTER, -1, 11)
+		draw_rect(Rect2(bsp.x - bsz.x * 0.5 - 5, bsp.y - 11, bsz.x + 10, 15), Color(0.08, 0.06, 0.04, 0.86))
+		draw_string(font, Vector2(bsp.x - bsz.x * 0.5, bsp.y), btxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, bcol)
+
+	# 2d. Pings tactiques Coop
 	for ping in main_ref.pings:
 		var pp: Vector3 = ping["pos"] + Vector3(0, 1.5, 0)
 		if cam.is_position_behind(pp):

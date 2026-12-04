@@ -18,7 +18,10 @@ var projectiles: Array[Dictionary] = []
 var fire_zones: Array[Dictionary] = []
 var telegraphs: Array[Dictionary] = [] # {node, pos, radius, dmg, timer}
 var pings: Array[Dictionary] = [] # {pos, label, timer}
-var domain_buildings: Array[Dictionary] = [] # {id, type_id, progress, paused}
+var domain_buildings: Array[Dictionary] = [] # {id, type_id, pos, node, progress, paused}
+var domaine_marchers: Array[Dictionary] = [] # {node, type_id, pos}
+var build_preview_mesh: MeshInstance3D
+var pending_build_type := ""
 
 var next_reg_id := 1
 var next_bld_id := 1
@@ -32,6 +35,8 @@ var paused := false
 var active_role := "commander" # "commander" | "steward"
 
 var gold := 180.0
+var round_gold_earned := 0.0
+var round_gold_cap := 350.0
 var round_units_created := 0
 var round_unit_cap := 4
 var enemy_reserves: Array[String] = []
@@ -74,6 +79,9 @@ var btn_cmd_tab: Button
 var btn_stw_tab: Button
 
 var dock_commander: PanelContainer
+var portrait_panel: PanelContainer
+var portrait_badge: Label
+var portrait_hp_lbl: Label
 var lbl_sel_name: Label
 var lbl_sel_stats: Label
 var passives_box: HBoxContainer
@@ -85,6 +93,7 @@ var steward_bld_list: VBoxContainer
 var steward_build_btns: HBoxContainer
 var fusion_box: HBoxContainer
 var btn_supply_cart: Button
+var btn_domaine_toggle: Button
 var btn_toggle_all_prod: Button
 var support_btns: Dictionary = {}
 
@@ -129,6 +138,18 @@ func _ready() -> void:
 	spell_preview_ring.visible = false
 	add_child(spell_preview_ring)
 
+	# Prévisualisation 3D de placement de bâtiment sur le Domaine
+	build_preview_mesh = MeshInstance3D.new()
+	var bpm := BoxMesh.new()
+	bpm.size = Vector3(3.8, 3.0, 3.8)
+	build_preview_mesh.mesh = bpm
+	var bpmat := StandardMaterial3D.new()
+	bpmat.albedo_color = Color(0.28, 0.92, 0.45, 0.55)
+	bpmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	build_preview_mesh.material_override = bpmat
+	build_preview_mesh.visible = false
+	add_child(build_preview_mesh)
+
 	_build_ui()
 	_start_new_game()
 
@@ -137,16 +158,29 @@ func _start_new_game() -> void:
 		if is_instance_valid(r):
 			r.queue_free()
 	regiments.clear()
-	_clear_fx()
+	for b in domain_buildings:
+		if b.has("node") and is_instance_valid(b["node"]):
+			b["node"].queue_free()
 	domain_buildings.clear()
+	for m in domaine_marchers:
+		if is_instance_valid(m["node"]):
+			m["node"].queue_free()
+	domaine_marchers.clear()
+	_clear_fx()
 	unlocked_passives.clear()
 	active_relics.clear()
 	next_reg_id = 1
 	next_bld_id = 1
 	round_num = 1
 	gold = 180.0
+	round_gold_earned = 0.0
+	round_gold_cap = 350.0
+	pending_build_type = ""
 	support_cds = {"volley": 0.0, "dragon": 0.0, "horn": 0.0, "frost": 0.0}
-	domain_buildings.append({"id": next_bld_id, "type_id": "mine", "progress": 0.0, "paused": false})
+	# Mine d'Or initiale posée sur un Filon d'Or du Domaine !
+	var init_mine_pos := BattleWorld3D.GOLD_VEINS[0]
+	var init_mine_node := world.spawn_domain_building_mesh("mine", init_mine_pos)
+	domain_buildings.append({"id": next_bld_id, "type_id": "mine", "pos": init_mine_pos, "node": init_mine_node, "progress": 0.0, "paused": false})
 	next_bld_id += 1
 
 	# Garnison alliée de départ en 3D
@@ -165,9 +199,12 @@ func _begin_round(rnum: int) -> void:
 	best_round = maxi(best_round, round_num)
 	phase = "deployment"
 	deploy_timer = 30.0
+	round_gold_earned = 0.0
+	round_gold_cap = 350.0 + (round_num - 1) * 75.0
 	round_units_created = 0
 	round_unit_cap = 3 + mini(5, round_num / 2) + int(_relic_sum("unit_cap"))
-	var pool := ["clear", "snow", "night"]
+	# Map neige retirée pour le moment : Normal ou Nuit uniquement
+	var pool := ["clear", "night"]
 	var amb: String = pool[randi() % pool.size()]
 	world.reset_round_world(amb)
 
@@ -257,6 +294,15 @@ func _process(delta: float) -> void:
 			var gpos := rts_cam.screen_to_ground(get_viewport().get_mouse_position(), world)
 			spell_preview_ring.position = gpos + Vector3(0, 0.25, 0)
 
+	# Prévisualisation 3D de placement de bâtiment sur le Domaine
+	if build_preview_mesh:
+		build_preview_mesh.visible = pending_build_type != "" and rts_cam.view_zone == "domaine"
+		if build_preview_mesh.visible:
+			var bpos := rts_cam.screen_to_ground(get_viewport().get_mouse_position(), world)
+			build_preview_mesh.position = Vector3(bpos.x, 1.5, bpos.z)
+			var valid := _can_place_domain_building(bpos)
+			(build_preview_mesh.material_override as StandardMaterial3D).albedo_color = Color(0.28, 0.92, 0.45, 0.55) if valid else Color(0.95, 0.25, 0.25, 0.55)
+
 	# En multijoueur, seul l'hôte (J1) simule le combat ; l'invité (J2) reçoit l'état synchronisé par RPC
 	if net.is_online and not net.is_host:
 		_refresh_hud()
@@ -274,8 +320,8 @@ func _process(delta: float) -> void:
 		_maybe_broadcast_net_state(delta)
 		return
 
-	# Phase de combat active
-	gold += _get_gold_per_sec() * delta
+	# Phase de combat active — Or soumis au Cap d'Or par manche !
+	_add_gold_capped(_get_gold_per_sec() * delta)
 	for k in support_cds.keys():
 		if support_cds[k] > 0.0:
 			support_cds[k] = maxf(0.0, support_cds[k] - delta)
@@ -298,6 +344,32 @@ func _update_regiment_movement_only(delta: float) -> void:
 		_step_regiment_move(r, delta)
 		r.update_visual_upgrades(_has_any_passive(r.type_id), world.ambiance == "night", _get_eff_range(r))
 
+func _add_gold_capped(amount: float) -> void:
+	if amount <= 0.0:
+		return
+	var cap := _get_effective_gold_cap()
+	var rem := maxf(0.0, cap - round_gold_earned)
+	var actual := minf(amount, rem)
+	gold += actual
+	round_gold_earned += actual
+
+func _get_effective_gold_cap() -> float:
+	var bonus := 0.0
+	for cp in world.capture_points:
+		if cp["owner"] == "ally":
+			bonus += 35.0
+	return round_gold_cap + bonus
+
+func _can_place_domain_building(pos: Vector3) -> bool:
+	if not world.is_in_domaine(pos):
+		return false
+	if pos.distance_to(BattleWorld3D.DOMAINE_PORTAL_POS) < 5.5:
+		return false
+	for b in domain_buildings:
+		if (b.get("pos", Vector3.ZERO) as Vector3).distance_to(pos) < 4.8:
+			return false
+	return true
+
 func _update_domain_production(delta: float) -> void:
 	for b in domain_buildings:
 		var def := _get_domain_def(b["type_id"])
@@ -309,9 +381,46 @@ func _update_domain_production(delta: float) -> void:
 		if b["progress"] >= float(def["interval"]):
 			b["progress"] = 0.0
 			round_units_created += 1
-			var reg := _spawn_regiment(def["produces"], Vector3(18.0, 0, 38.0), "attack")
+			# L'unité recrutée marche physiquement du bâtiment vers le Portail du Domaine !
+			var start_p: Vector3 = b.get("pos", BattleWorld3D.DOMAINE_CENTER) + Vector3(2.2, 0.0, 0.0)
+			var mnode := MeshInstance3D.new()
+			var cap := CapsuleMesh.new()
+			cap.radius = 0.42
+			cap.height = 1.4
+			mnode.mesh = cap
+			var mat := StandardMaterial3D.new()
+			mat.albedo_color = Color(0.35, 0.78, 1.0)
+			mat.emission_enabled = true
+			mat.emission = Color(0.25, 0.65, 1.0)
+			mat.emission_energy_multiplier = 0.8
+			mnode.material_override = mat
+			mnode.position = Vector3(start_p.x, 0.7, start_p.z)
+			units_root.add_child(mnode)
+			domaine_marchers.append({"node": mnode, "type_id": def["produces"], "pos": start_p})
+
+	# Marche vers le Portail du Domaine -> Téléportation vers le Portail du Front !
+	for i in range(domaine_marchers.size() - 1, -1, -1):
+		var m: Dictionary = domaine_marchers[i]
+		var mp: Vector3 = m["pos"]
+		var to_p := BattleWorld3D.DOMAINE_PORTAL_POS - mp
+		to_p.y = 0.0
+		var d := to_p.length()
+		if d <= 1.6:
+			if is_instance_valid(m["node"]):
+				m["node"].queue_free()
+			domaine_marchers.remove_at(i)
+			Effects3D.spawn_rally_wave(fx_root, BattleWorld3D.DOMAINE_PORTAL_POS, 4.0)
+			Effects3D.spawn_rally_wave(fx_root, BattleWorld3D.FRONT_PORTAL_POS, 5.0)
+			sfx.play("heal")
+			var spawn_p := BattleWorld3D.FRONT_PORTAL_POS + Vector3(3.2, 0.0, randf_range(-2.0, 2.0))
+			var reg := _spawn_regiment(m["type_id"], spawn_p, "attack")
 			reg.issue_move(Vector3(34.0, 0, 38.0), world, false)
-			_show_banner("Renfort arrivé : %s !" % reg.def["name"], 2.2)
+			_show_banner("Portail : %s téléporté(s) sur le Front !" % reg.def["name"], 2.4)
+		else:
+			mp += to_p.normalized() * 8.5 * delta
+			m["pos"] = mp
+			if is_instance_valid(m["node"]):
+				(m["node"] as Node3D).position = Vector3(mp.x, 0.75 + absf(sin(Time.get_ticks_msec() * 0.012)) * 0.25, mp.z)
 
 func _update_enemy_spawns(delta: float) -> void:
 	if enemy_reserves.is_empty():
@@ -470,12 +579,25 @@ func _update_regiments_combat(delta: float) -> void:
 		var moving := _step_regiment_move(r, delta)
 		r.play_anim_state("walk" if moving else "idle")
 
-		# Auto-attaque dès qu'un ennemi visible est à portée (ou poursuite en posture Attaque)
+		# Entrée en garnison UNIQUEMENT une fois arrivé au pied de la tour !
+		if r.pending_garrison_tower_id != "":
+			var ptw := _get_tower_by_id(r.pending_garrison_tower_id)
+			if ptw.is_empty() or ptw["destroyed"]:
+				r.pending_garrison_tower_id = ""
+			elif r.position.distance_to(ptw["pos"]) <= 4.6:
+				r.enter_garrison(ptw)
+				sfx.play("order")
+				_show_banner("%s entré en GARNISON (+45%% Armure, +25%% Portée) !" % r.def["name"], 2.4)
+				_refresh_hud()
+				continue
+
+		# Auto-attaque automatique dès qu'un ennemi visible est à portée (sauf posture Repli) !
 		if r.stance == "retreat":
 			continue
 
-		var target := _find_nearest_enemy(r, maxf(eff_range + 1.5, float(r.def.get("aggro", 14.0)) if r.stance == "attack" else eff_range + 1.5))
-		if target and r.stance == "attack" and not moving and r.position.distance_to(target.position) > eff_range * 0.9:
+		var search_r := maxf(eff_range + 2.0, float(r.def.get("aggro", 14.0)) if (r.stance == "attack" and r.garrison_tower_id == "") else eff_range + 2.0)
+		var target := _find_nearest_enemy(r, search_r)
+		if target and r.stance == "attack" and not moving and r.garrison_tower_id == "" and r.position.distance_to(target.position) > eff_range * 0.9:
 			var dir := (target.position - r.position)
 			dir.y = 0.0
 			if dir.length() > 0.1:
@@ -483,17 +605,20 @@ func _update_regiments_combat(delta: float) -> void:
 				var nx := r.position.x + dir.normalized().x * spd * delta
 				var nz := r.position.z + dir.normalized().z * spd * delta
 				if not world.is_water_at(nx, nz):
-					r.position = Vector3(nx, world.get_height_at(nx, nz), nz)
+					r.position = Vector3(nx, lerpf(r.position.y, world.get_height_at(nx, nz), clampf(delta * 10.0, 0.0, 1.0)), nz)
 					moving = true
 
-		if target and r.position.distance_to(target.position) <= eff_range + 1.2:
+		# En garnison, seules les unités à distance tirent depuis le sommet de la tour !
+		var can_fire_here: bool = (r.garrison_tower_id == "") or bool(r.def.get("ranged", false))
+		if target and can_fire_here and r.position.distance_to(target.position) <= eff_range + 1.8:
 			var look_dir := target.position - r.position
 			look_dir.y = 0.0
 			if look_dir.length() > 0.1:
 				var yaw_ang := atan2(look_dir.x, look_dir.z)
 				for s in r.soldiers:
 					if s["alive"]:
-						(s["node"] as Node3D).rotation.y = yaw_ang
+						var sn: Node3D = s["node"]
+						sn.rotation.y = lerp_angle(sn.rotation.y, yaw_ang, clampf(delta * 14.0, 0.0, 1.0))
 
 			var windup_dur := float(r.def.get("windup", 0.0))
 			for s in r.soldiers:
@@ -529,17 +654,19 @@ func _step_regiment_move(r: Regiment3D, delta: float) -> bool:
 	var dir := to_wp / dist
 	r.position.x += dir.x * step
 	r.position.z += dir.z * step
-	r.position.y = world.get_height_at(r.position.x, r.position.z)
+	var target_y := world.get_height_at(r.position.x, r.position.z)
+	r.position.y = lerpf(r.position.y, target_y, clampf(delta * 12.0, 0.0, 1.0))
 
 	var yaw_ang := atan2(dir.x, dir.z)
 	for s in r.soldiers:
 		if not s["alive"]:
 			continue
-		s["phase"] += delta * 11.0
+		s["phase"] += delta * (spd * 1.45)
 		var sn: Node3D = s["node"]
-		sn.rotation.y = yaw_ang
+		sn.rotation.y = lerp_angle(sn.rotation.y, yaw_ang, clampf(delta * 12.0, 0.0, 1.0))
 		var wpos: Vector3 = r.position + s["offset"]
-		sn.position.y = (world.get_height_at(wpos.x, wpos.z) - r.position.y) + absf(sin(s["phase"])) * 0.22
+		var desired_sy := (world.get_height_at(wpos.x, wpos.z) - r.position.y) + absf(sin(s["phase"])) * 0.16
+		sn.position.y = lerpf(sn.position.y, desired_sy, clampf(delta * 14.0, 0.0, 1.0))
 	return true
 
 func _find_nearest_enemy(attacker: Regiment3D, max_dist: float) -> Regiment3D:
@@ -828,6 +955,26 @@ func _unhandled_input(event: InputEvent) -> void:
 			rts_cam.zoom_by(-1.0)
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
+				if rts_cam.view_zone == "domaine":
+					var dpos := rts_cam.screen_to_ground(mb.position, world)
+					if pending_build_type != "":
+						if _can_place_domain_building(dpos):
+							_place_domain_building_at(pending_build_type, dpos)
+							pending_build_type = ""
+						else:
+							_show_banner("Emplacement invalide sur le Domaine !", 1.8)
+						return
+					# Cliquer sur un bâtiment du Domaine bascule sa PAUSE / PRODUCTION !
+					for b in domain_buildings:
+						if (b.get("pos", Vector3.ZERO) as Vector3).distance_to(dpos) <= 3.5:
+							var bdef := _get_domain_def(b["type_id"])
+							if bdef.get("produces", "") != "":
+								b["paused"] = not b["paused"]
+								sfx.play("order")
+								_show_banner("%s : %s" % [bdef["name"], "EN PAUSE" if b["paused"] else "RECRUTEMENT ACTIF"], 1.8)
+								_refresh_hud()
+							return
+					return
 				var mm_hit = overlay_2d.minimap_to_world(mb.position)
 				if mm_hit != null:
 					rts_cam.target_pos = mm_hit
@@ -851,6 +998,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			if mb.pressed:
 				pending_support = ""
+				if pending_build_type != "":
+					pending_build_type = ""
+					_show_banner("Placement de bâtiment annulé.", 1.5)
+					return
 				right_drag_start = mb.position
 				right_dragging = true
 				right_moved = false
@@ -923,10 +1074,16 @@ func _issue_right_click_order(screen_pos: Vector2, append_queue: bool) -> void:
 		var tw := world.find_tower_at(dest, 4.8)
 		if not tw.is_empty():
 			if tw["team"] == "ally":
-				# Entrer en garnison dans la tour alliée (protégée + tirs à distance du sommet !)
-				sel[0].enter_garrison(tw)
+				var lead := sel[0]
+				# Bloque le déplacement direct de bâtiment en bâtiment !
+				if lead.garrison_tower_id != "":
+					_show_banner("Sortez d'abord de votre garnison avant d'entrer dans une autre tour !", 2.4)
+					return
+				# Marche jusqu'au pied du bâtiment avant d'y entrer !
+				lead.issue_move(tw["pos"], world, false)
+				lead.pending_garrison_tower_id = tw["id"]
 				sfx.play("order")
-				_show_banner("%s en GARNISON dans la tour (+45%% Armure, +25%% Portée) !" % sel[0].def["name"], 2.4)
+				_show_banner("%s se dirige vers la tour pour entrer en garnison..." % lead.def["name"], 2.0)
 				_refresh_hud()
 				return
 			elif tw["team"] == "enemy":
@@ -1009,7 +1166,10 @@ func _get_gold_per_sec() -> float:
 	var rate := 3.0 + _relic_sum("gold_per_sec")
 	for b in domain_buildings:
 		var def := _get_domain_def(b["type_id"])
-		rate += float(def.get("gold_per_sec", 0.0))
+		var base_g := float(def.get("gold_per_sec", 0.0))
+		if base_g > 0.0:
+			var vein_mult := 1.5 if world.is_on_gold_vein(b.get("pos", Vector3.ZERO)) else 1.0
+			rate += base_g * vein_mult
 	for cp in world.capture_points:
 		if cp["owner"] == "ally":
 			rate += 1.2
@@ -1115,8 +1275,26 @@ func _show_banner(txt: String, dur: float = 3.0) -> void:
 	banner_timer = dur
 
 # --- CONSTRUCTION DU HUD MÉDIÉVAL GODOT 4 ---
-func _make_wood_panel() -> PanelContainer:
+func _make_wood_panel(use_plaque: bool = false) -> PanelContainer:
 	var p := PanelContainer.new()
+	var tex_path := "res://assets/ui/wood_plaque_md.png" if use_plaque else "res://assets/ui/frame_wood_gold.png"
+	if ResourceLoader.exists(tex_path):
+		var tex := load(tex_path) as Texture2D
+		if tex:
+			var sbt := StyleBoxTexture.new()
+			sbt.texture = tex
+			var m := 10.0 if use_plaque else 14.0
+			sbt.texture_margin_left = m
+			sbt.texture_margin_right = m
+			sbt.texture_margin_top = m
+			sbt.texture_margin_bottom = m
+			sbt.content_margin_left = 12.0
+			sbt.content_margin_right = 12.0
+			sbt.content_margin_top = 8.0
+			sbt.content_margin_bottom = 8.0
+			sbt.modulate_color = Color(0.55, 0.45, 0.36, 0.96) if not use_plaque else Color(0.72, 0.60, 0.48, 0.96)
+			p.add_theme_stylebox_override("panel", sbt)
+			return p
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.14, 0.10, 0.07, 0.94)
 	sb.border_color = Color(0.76, 0.58, 0.25)
@@ -1141,8 +1319,18 @@ func _build_ui() -> void:
 	canvas.add_child(top_bar)
 
 	var top_hb := HBoxContainer.new()
-	top_hb.add_theme_constant_override("separation", 16)
+	top_hb.add_theme_constant_override("separation", 14)
 	top_bar.add_child(top_hb)
+
+	if ResourceLoader.exists("res://assets/ui/gem_gold.png"):
+		var gem_tex := load("res://assets/ui/gem_gold.png") as Texture2D
+		if gem_tex:
+			var crest := TextureRect.new()
+			crest.texture = gem_tex
+			crest.custom_minimum_size = Vector2(28, 28)
+			crest.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			crest.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			top_hb.add_child(crest)
 
 	lbl_round = Label.new()
 	lbl_round.add_theme_font_size_override("font_size", 16)
@@ -1230,7 +1418,7 @@ func _build_ui() -> void:
 	sm_vb.add_child(b_reset)
 
 	# 2. Barre de Phase de Déploiement (30s)
-	deploy_bar = _make_wood_panel()
+	deploy_bar = _make_wood_panel(true)
 	deploy_bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	deploy_bar.offset_left = -310
 	deploy_bar.offset_right = 310
@@ -1259,17 +1447,44 @@ func _build_ui() -> void:
 	lbl_banner.add_theme_font_size_override("font_size", 16)
 	canvas.add_child(lbl_banner)
 
-	# 4. Bloc Commandant unifié en bas à droite (Portrait / Stats / Passifs / Postures)
+	# 4. Bloc Commandant unifié en bas à droite (Portrait médiéval / Stats / Passifs / Postures)
 	dock_commander = _make_wood_panel()
 	dock_commander.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	dock_commander.offset_left = -450
-	dock_commander.offset_top = -196
+	dock_commander.offset_left = -560
+	dock_commander.offset_top = -205
 	dock_commander.offset_right = -12
 	dock_commander.offset_bottom = -12
 	canvas.add_child(dock_commander)
 
+	var cmd_hb := HBoxContainer.new()
+	cmd_hb.add_theme_constant_override("separation", 12)
+	dock_commander.add_child(cmd_hb)
+
+	portrait_panel = _make_wood_panel(true)
+	portrait_panel.custom_minimum_size = Vector2(104, 150)
+	cmd_hb.add_child(portrait_panel)
+	var port_vb := VBoxContainer.new()
+	port_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	portrait_panel.add_child(port_vb)
+
+	portrait_badge = Label.new()
+	portrait_badge.text = "VALDORIA"
+	portrait_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	portrait_badge.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	portrait_badge.add_theme_font_size_override("font_size", 13)
+	portrait_badge.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+	port_vb.add_child(portrait_badge)
+
+	portrait_hp_lbl = Label.new()
+	portrait_hp_lbl.text = "—"
+	portrait_hp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	portrait_hp_lbl.add_theme_font_size_override("font_size", 11)
+	portrait_hp_lbl.add_theme_color_override("font_color", Color(0.75, 0.95, 0.72))
+	port_vb.add_child(portrait_hp_lbl)
+
 	var cmd_vb := VBoxContainer.new()
-	dock_commander.add_child(cmd_vb)
+	cmd_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cmd_hb.add_child(cmd_vb)
 	lbl_sel_name = Label.new()
 	lbl_sel_name.add_theme_font_size_override("font_size", 15)
 	lbl_sel_name.add_theme_color_override("font_color", Color(1.0, 0.88, 0.50))
@@ -1347,6 +1562,15 @@ func _build_ui() -> void:
 	btn_supply_cart.text = "Chariot Ravitaillement (55 Or)"
 	btn_supply_cart.pressed.connect(_send_supply_cart)
 	prod_hdr.add_child(btn_supply_cart)
+
+	btn_domaine_toggle = Button.new()
+	btn_domaine_toggle.text = "Observer le Front"
+	btn_domaine_toggle.pressed.connect(func():
+		var next_z := "front" if rts_cam.view_zone == "domaine" else "domaine"
+		rts_cam.set_zone(next_z)
+		_refresh_hud()
+	)
+	prod_hdr.add_child(btn_domaine_toggle)
 
 	fusion_box = HBoxContainer.new()
 	left_vb.add_child(fusion_box)
@@ -1535,10 +1759,10 @@ func rpc_sync_state(rnum: int, ph: String, dt: float, g: float, uc: int, um: int
 			r.visible = false
 
 @rpc("any_peer", "call_local", "reliable")
-func rpc_buy_domain_building(bid: String) -> void:
+func rpc_place_domain_building(bid: String, pos: Vector3) -> void:
 	if net.is_online and not net.is_host:
 		return
-	_buy_domain_building_local(bid)
+	_place_domain_building_local(bid, pos)
 
 @rpc("any_peer", "call_local", "reliable")
 func rpc_toggle_all_prod() -> void:
@@ -1548,30 +1772,62 @@ func rpc_toggle_all_prod() -> void:
 
 func _set_role(r: String) -> void:
 	active_role = r
+	pending_build_type = ""
+	if build_preview_mesh:
+		build_preview_mesh.visible = false
 	dock_commander.visible = r == "commander"
 	dock_steward.visible = r == "steward"
+	if rts_cam:
+		rts_cam.set_zone("domaine" if r == "steward" else "front")
 	_refresh_hud()
 
 func _buy_domain_building(bid: String) -> void:
-	if net.is_online and not net.is_host:
-		rpc_id(1, "rpc_buy_domain_building", bid)
+	var def := _get_domain_def(bid)
+	if def.is_empty():
 		return
-	_buy_domain_building_local(bid)
+	if gold < float(def["cost"]):
+		_show_banner("Or insuffisant (%d Or requis) !" % int(def["cost"]), 2.2)
+		return
+	pending_build_type = bid
+	if rts_cam.view_zone != "domaine":
+		rts_cam.set_zone("domaine")
+	_show_banner("Cliquez gauche sur le plateau du Domaine pour bâtir : %s (Clic droit = annuler)" % def["name"], 3.5)
+	_refresh_hud()
 
-func _buy_domain_building_local(bid: String) -> void:
+func _place_domain_building_at(bid: String, pos: Vector3) -> void:
+	if net.is_online and not net.is_host:
+		rpc_id(1, "rpc_place_domain_building", bid, pos)
+		pending_build_type = ""
+		if build_preview_mesh:
+			build_preview_mesh.visible = false
+		return
+	_place_domain_building_local(bid, pos)
+
+func _place_domain_building_local(bid: String, pos: Vector3) -> void:
 	var def := _get_domain_def(bid)
 	if def.is_empty() or gold < float(def["cost"]):
 		return
+	if not _can_place_domain_building(pos):
+		_show_banner("Emplacement invalide : choisissez un terrain libre du Domaine !", 2.0)
+		return
 	gold -= float(def["cost"])
+	var mesh_node := world.spawn_domain_building_mesh(bid, pos)
 	domain_buildings.append({
 		"id": next_bld_id,
 		"type_id": bid,
+		"pos": Vector3(pos.x, 0.0, pos.z),
+		"node": mesh_node,
 		"progress": 0.0,
 		"paused": def["produces"] != "", # Démarre en PAUSE façon Age of Empires !
 	})
 	next_bld_id += 1
+	pending_build_type = ""
+	if build_preview_mesh:
+		build_preview_mesh.visible = false
 	sfx.play("order")
-	_show_banner("%s construit ! (Cliquez sur Lancer pour recruter)" % def["name"], 2.4)
+	var bonus_txt := " (Filon d'Or ×1.5 !)" if (bid == "mine" and world.is_on_gold_vein(pos)) else ""
+	var hint := " (Cliquez dessus ou sur Lancer pour recruter)" if def["produces"] != "" else bonus_txt
+	_show_banner("%s bâti sur le Domaine !%s" % [def["name"], hint], 2.8)
 	_refresh_hud()
 
 func _toggle_all_production() -> void:
@@ -1597,24 +1853,38 @@ func _toggle_all_production_local() -> void:
 func _refresh_hud() -> void:
 	lbl_round.text = "VALDORIA 3D  |  Manche %d ∞ (Record : %d)" % [round_num, best_round]
 	lbl_gold.text = "Or : %d" % int(gold)
-	lbl_gold_rate.text = "+%.1f / s" % _get_gold_per_sec()
+	var eff_cap := _get_effective_gold_cap()
+	if round_gold_earned >= eff_cap:
+		lbl_gold_rate.text = "PLAFOND (%d/%d Or)" % [int(round_gold_earned), int(eff_cap)]
+		lbl_gold_rate.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35))
+	else:
+		lbl_gold_rate.text = "+%.1f/s • %d/%d" % [_get_gold_per_sec(), int(round_gold_earned), int(eff_cap)]
+		lbl_gold_rate.add_theme_color_override("font_color", Color(0.95, 0.85, 0.55))
 	lbl_units.text = "Unités : %d / %d" % [round_units_created, round_unit_cap]
-	lbl_ambiance.text = "Ambiance : " + ("Neige" if world.ambiance == "snow" else ("Nuit" if world.ambiance == "night" else "Clair"))
+	lbl_ambiance.text = "Ambiance : " + ("Nuit" if world.ambiance == "night" else "Clair")
 	deploy_bar.visible = phase == "deployment"
 
-	# Bloc Commandant
+	# Bloc Commandant + Portrait Médiéval
 	var sel := _get_selected_allies()
 	if inspected_enemy and inspected_enemy.alive:
 		var st := inspected_enemy.get_stats()
-		lbl_sel_name.text = "[ENNEMI] %s (%d/%d) — %d / %d PV" % [inspected_enemy.def["name"], st["alive_count"], st["max_count"], int(st["hp"]), int(st["max_hp"])]
+		portrait_badge.text = "⚔ ENNEMI\n%s" % inspected_enemy.def["name"]
+		portrait_badge.add_theme_color_override("font_color", Color(1.0, 0.42, 0.38))
+		portrait_hp_lbl.text = "%d / %d PV" % [int(st["hp"]), int(st["max_hp"])]
+		lbl_sel_name.text = "[ENNEMI] %s (%d/%d)" % [inspected_enemy.def["name"], st["alive_count"], st["max_count"]]
 		lbl_sel_stats.text = inspected_enemy.def["role"] + " (Inspection seule)"
+		btn_exit_garrison.visible = false
 		for ch in passives_box.get_children():
 			ch.queue_free()
 		for k in stance_btns.keys():
 			stance_btns[k].disabled = true
 	elif sel.is_empty():
+		portrait_badge.text = "⚜\nVALDORIA"
+		portrait_badge.add_theme_color_override("font_color", Color(0.95, 0.82, 0.48))
+		portrait_hp_lbl.text = "Prêt au combat"
 		lbl_sel_name.text = "Aucune unité sélectionnée"
-		lbl_sel_stats.text = "Clic gauche : sélectionner | Clic droit : déplacer | Shift+Clic droit : file | Clic droit glissé : tourner 3D"
+		lbl_sel_stats.text = "Clic gauche : sélectionner | Clic droit : déplacer / garnison | Shift : file | Clic droit glissé : 3D"
+		btn_exit_garrison.visible = false
 		for ch in passives_box.get_children():
 			ch.queue_free()
 		for k in stance_btns.keys():
@@ -1622,10 +1892,16 @@ func _refresh_hud() -> void:
 	else:
 		var lead := sel[0]
 		var st := lead.get_stats()
+		var emblem := _get_unit_emblem(lead.type_id)
+		portrait_badge.text = "%s\n%s" % [emblem, lead.def["name"]]
+		portrait_badge.add_theme_color_override("font_color", Color(lead.def.get("color", Color(1.0, 0.88, 0.50))).lightened(0.28))
+		portrait_hp_lbl.text = "%d / %d PV\n(%d/%d)" % [int(st["hp"]), int(st["max_hp"]), st["alive_count"], st["max_count"]]
 		var tag := " | REMPART" if lead.cohesion_bonus else ""
 		if lead.is_stealthed:
 			tag += " | FURTIF"
-		lbl_sel_name.text = "%s (%d/%d) — %d / %d PV%s" % [lead.def["name"], st["alive_count"], st["max_count"], int(st["hp"]), int(st["max_hp"]), tag]
+		if lead.garrison_tower_id != "":
+			tag += " | GARNISON"
+		lbl_sel_name.text = "%s%s" % [lead.def["name"], tag]
 		btn_exit_garrison.visible = lead.garrison_tower_id != ""
 		lbl_sel_stats.text = "ATQ %d | Portée %.0fm | Moral %d%% | %s" % [int(_get_eff_damage(lead)), _get_eff_range(lead), int(lead.morale), lead.def["role"]]
 		for k in stance_btns.keys():
@@ -1675,10 +1951,14 @@ func _refresh_hud() -> void:
 				)
 				row.add_child(b_tog)
 			else:
-				lbl.text = "%s (+%.1f Or/s)" % [def["name"], def["gold_per_sec"]]
+				var on_v := world.is_on_gold_vein(b.get("pos", Vector3.ZERO))
+				var rate_g := float(def["gold_per_sec"]) * (1.5 if on_v else 1.0)
+				lbl.text = "%s (+%.1f Or/s%s)" % [def["name"], rate_g, " ★ Filon" if on_v else ""]
 				row.add_child(lbl)
 			steward_bld_list.add_child(row)
 		btn_toggle_all_prod.text = "Tout mettre en pause" if any_active else "Lancer tout le recrutement"
+		if btn_domaine_toggle and rts_cam:
+			btn_domaine_toggle.text = "Observer le Front" if rts_cam.view_zone == "domaine" else "Retour au Domaine"
 
 		btn_supply_cart.disabled = gold < 55.0
 		for sid in support_btns.keys():
@@ -1686,6 +1966,21 @@ func _refresh_hud() -> void:
 			support_btns[sid].disabled = cd > 0.0
 			var base_name := "Volée de Flèches" if sid == "volley" else ("Souffle de Dragon" if sid == "dragon" else ("Tempête de Givre" if sid == "frost" else "Cor de Ralliement"))
 			support_btns[sid].text = "%s (%ds)" % [base_name, ceili(cd)] if cd > 0.0 else base_name
+
+func _get_unit_emblem(type_id: String) -> String:
+	match type_id:
+		"infantry": return "🛡"
+		"archer": return "🏹"
+		"knight": return "♞"
+		"mage": return "✦"
+		"priest": return "✚"
+		"pikeman": return "⚔"
+		"catapult": return "⚙"
+		"witcher": return "🐺"
+		"paladin": return "⚜"
+		"arcanist": return "✴"
+		"supply_cart": return "📦"
+		_: return "⚔"
 
 func _get_tower_by_id(tid: String) -> Dictionary:
 	for tw in world.towers:

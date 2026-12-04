@@ -4,6 +4,7 @@ Retrouvez ici toutes les évolutions du jeu, classées de la plus récente à la
 
 | Version | Date | Résumé |
 | :--- | :--- | :--- |
+| **[v0.25.0](v0.25.0-godot-domaine-3d-portail-cap-or-ui-medievale.md)** | 04/12/2026 | **Valdoria 3D (Godot 4)** : plateau 3D du **Domaine** + placement libre des bâtiments & Filons d'Or, **Portails Arcaniques** Domaine → Front, plafond d'or rétabli, retrait temporaire de la neige, déplacements/animations fluidifiés, UI bois/or + cadre Portrait médiéval, auto-attaque à portée et garnisons au pied du bâtiment (saut tour-à-tour bloqué) |
 | **[v0.24.0](v0.24.0-godot-garnisons-fusions-moral-siege-minimap.md)** | 03/12/2026 | **Valdoria 3D (Godot 4)** : Garnisons 3D & Tours destructibles, 3 Fusions d'élite, Trébuchet de Siège & Chariot de Ravitaillement, Moral & Déroute, Frappes sismiques télégraphiées du Boss, Pings Coop (`Alt+Clic`) et **Minimap interactive** |
 | **[v0.23.3](v0.23.3-correctif-import-godot-auto.md)** | 03/12/2026 | Correctif écran bleu-gris chez les amis : `Valdoria_Launcher.bat` importe désormais automatiquement les modèles 3D et scripts avant d'ouvrir la fenêtre du jeu |
 | **[v0.23.2](v0.23.2-correctif-lanceur-windows.md)** | 03/12/2026 | Correctif de compatibilité Windows PowerShell 5.1 dans `Valdoria_Launcher.bat` (extraction du zip Godot) |

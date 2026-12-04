@@ -30,6 +30,7 @@ var revive_pool: float = 0.0
 var morale: float = 100.0
 var routed: bool = false
 var garrison_tower_id: String = ""
+var pending_garrison_tower_id: String = ""
 var target_tower_id: String = ""
 var boss_slam_cd: float = 6.5
 
@@ -355,6 +356,7 @@ func get_stats() -> Dictionary:
 
 func enter_garrison(tw: Dictionary) -> void:
 	garrison_tower_id = tw["id"]
+	pending_garrison_tower_id = ""
 	waypoints.clear()
 	target_tower_id = ""
 	var tp: Vector3 = tw["pos"]
@@ -364,7 +366,8 @@ func exit_garrison(world: BattleWorld3D) -> void:
 	if garrison_tower_id == "":
 		return
 	garrison_tower_id = ""
-	position.x += 3.5 if team == "ally" else -3.5
+	pending_garrison_tower_id = ""
+	position.x += 3.8 if team == "ally" else -3.8
 	position.y = world.get_height_at(position.x, position.z)
 
 func issue_move(dest: Vector3, world: BattleWorld3D, append: bool = false) -> void:
@@ -374,6 +377,7 @@ func issue_move(dest: Vector3, world: BattleWorld3D, append: bool = false) -> vo
 		exit_garrison(world)
 	target_reg = null
 	target_tower_id = ""
+	pending_garrison_tower_id = ""
 	if not append:
 		waypoints.clear()
 	var origin := waypoints[-1] if waypoints.size() > 0 else position

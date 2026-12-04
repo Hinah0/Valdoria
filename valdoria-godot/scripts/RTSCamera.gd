@@ -8,6 +8,8 @@ extends Node3D
 # - Touche C : réinitialiser l'angle
 
 var target_pos := Vector3(44.0, 0.0, 38.0)
+var view_zone := "front" # "front" | "domaine"
+var saved_front_pos := Vector3(44.0, 0.0, 38.0)
 var yaw := 0.0
 var pitch := -0.78 # radians (~ -45°)
 var distance := 38.0
@@ -27,10 +29,26 @@ func _ready() -> void:
 	add_child(camera)
 	_apply_transform(1.0)
 
+func set_zone(zone: String) -> void:
+	if view_zone == zone:
+		return
+	if view_zone == "front":
+		saved_front_pos = target_pos
+	view_zone = zone
+	if zone == "domaine":
+		target_pos = BattleWorld3D.DOMAINE_CENTER
+		distance = 36.0
+		pitch = -0.82
+		yaw = 0.0
+	else:
+		target_pos = saved_front_pos
+
 func reset_view() -> void:
 	yaw = 0.0
 	pitch = -0.78
 	distance = 38.0
+	if view_zone == "domaine":
+		target_pos = BattleWorld3D.DOMAINE_CENTER
 
 func rotate_by_drag(rel: Vector2) -> void:
 	yaw -= rel.x * 0.0065
@@ -56,8 +74,12 @@ func _process(delta: float) -> void:
 		var forward := Vector3(-sin(yaw), 0.0, -cos(yaw))
 		var right := Vector3(cos(yaw), 0.0, -sin(yaw))
 		target_pos += (right * move.x - forward * move.y) * speed * delta
-		target_pos.x = clampf(target_pos.x, 4.0, BattleWorld3D.MAP_W - 4.0)
-		target_pos.z = clampf(target_pos.z, 4.0, BattleWorld3D.MAP_H - 4.0)
+		if view_zone == "domaine":
+			target_pos.x = clampf(target_pos.x, BattleWorld3D.DOMAINE_MIN_X + 4.0, BattleWorld3D.DOMAINE_MAX_X - 4.0)
+			target_pos.z = clampf(target_pos.z, BattleWorld3D.DOMAINE_MIN_Z + 4.0, BattleWorld3D.DOMAINE_MAX_Z - 4.0)
+		else:
+			target_pos.x = clampf(target_pos.x, 4.0, BattleWorld3D.MAP_W - 4.0)
+			target_pos.z = clampf(target_pos.z, 4.0, BattleWorld3D.MAP_H - 4.0)
 
 	_apply_transform(clampf(delta * 14.0, 0.0, 1.0))
 
@@ -85,7 +107,12 @@ func screen_to_ground(screen_pos: Vector2, world: BattleWorld3D) -> Vector3:
 		var h := world.get_height_at(hit.x, hit.z)
 		var t := (h - origin.y) / dir.y
 		hit = origin + dir * t
-	hit.x = clampf(hit.x, 2.0, BattleWorld3D.MAP_W - 2.0)
-	hit.z = clampf(hit.z, 2.0, BattleWorld3D.MAP_H - 2.0)
-	hit.y = world.get_height_at(hit.x, hit.z)
+	if view_zone == "domaine":
+		hit.x = clampf(hit.x, BattleWorld3D.DOMAINE_MIN_X + 2.0, BattleWorld3D.DOMAINE_MAX_X - 2.0)
+		hit.z = clampf(hit.z, BattleWorld3D.DOMAINE_MIN_Z + 2.0, BattleWorld3D.DOMAINE_MAX_Z - 2.0)
+		hit.y = 0.0
+	else:
+		hit.x = clampf(hit.x, 2.0, BattleWorld3D.MAP_W - 2.0)
+		hit.z = clampf(hit.z, 2.0, BattleWorld3D.MAP_H - 2.0)
+		hit.y = world.get_height_at(hit.x, hit.z)
 	return hit

@@ -14,7 +14,22 @@ const MAP_H := 76.0
 const GRID_X := 96
 const GRID_Z := 60
 
-var ambiance := "clear" # "clear" | "snow" | "night"
+# Arrière-plan 3D du Domaine (Intendance) + Portails jumeaux Domaine <-> Front
+const DOMAINE_MIN_X := -68.0
+const DOMAINE_MAX_X := -20.0
+const DOMAINE_MIN_Z := 16.0
+const DOMAINE_MAX_Z := 60.0
+const DOMAINE_CENTER := Vector3(-44.0, 0.0, 38.0)
+const DOMAINE_PORTAL_POS := Vector3(-25.0, 0.0, 38.0)
+const FRONT_PORTAL_POS := Vector3(17.5, 0.0, 38.0)
+const GOLD_VEINS := [
+	Vector3(-58.0, 0.0, 24.0),
+	Vector3(-58.0, 0.0, 52.0),
+	Vector3(-44.0, 0.0, 22.0),
+	Vector3(-44.0, 0.0, 54.0),
+]
+
+var ambiance := "clear" # "clear" | "night" (neige retirée pour le moment)
 var trees: Array[Dictionary] = [] # {node, pos, burned}
 var towers: Array[Dictionary] = [] # {id, node, pos, team, hp, max_hp, destroyed, hp_bar}
 var capture_points: Array[Dictionary] = [] # {id, name, pos, owner, progress, ring_mat, flag_mat}
@@ -47,8 +62,154 @@ func _ready() -> void:
 	_build_capture_points()
 	_build_towers()
 	_build_forests()
+	_build_domaine_and_portals()
 	_setup_snow_particles()
 	apply_ambiance("clear")
+
+func is_in_domaine(pos: Vector3) -> bool:
+	return pos.x >= DOMAINE_MIN_X + 2.0 and pos.x <= DOMAINE_MAX_X - 2.0 and pos.z >= DOMAINE_MIN_Z + 2.0 and pos.z <= DOMAINE_MAX_Z - 2.0
+
+func is_on_gold_vein(pos: Vector3) -> bool:
+	for v in GOLD_VEINS:
+		if Vector2(pos.x - v.x, pos.z - v.z).length() <= 4.5:
+			return true
+	return false
+
+func _build_domaine_and_portals() -> void:
+	# Plateau 3D verdoyant du Domaine (arrière-plan Intendance)
+	var base := MeshInstance3D.new()
+	var bmesh := BoxMesh.new()
+	bmesh.size = Vector3(DOMAINE_MAX_X - DOMAINE_MIN_X, 2.2, DOMAINE_MAX_Z - DOMAINE_MIN_Z)
+	base.mesh = bmesh
+	base.position = Vector3(DOMAINE_CENTER.x, -1.1, DOMAINE_CENTER.z)
+	var gmat := StandardMaterial3D.new()
+	gmat.albedo_color = Color(0.27, 0.52, 0.21)
+	gmat.roughness = 0.9
+	base.material_override = gmat
+	props_root.add_child(base)
+
+	# Route pavée centrale menant au Portail du Domaine
+	var road := MeshInstance3D.new()
+	var rmesh := BoxMesh.new()
+	rmesh.size = Vector3(38.0, 0.14, 5.2)
+	road.mesh = rmesh
+	road.position = Vector3(-44.0, 0.02, 38.0)
+	var rmat := StandardMaterial3D.new()
+	rmat.albedo_color = Color(0.56, 0.52, 0.44)
+	road.material_override = rmat
+	props_root.add_child(road)
+
+	# 4 Filons d'Or brillants (+50 % Or/s si une Mine est posée dessus)
+	var gold_mat := StandardMaterial3D.new()
+	gold_mat.albedo_color = Color(1.0, 0.84, 0.20)
+	gold_mat.emission_enabled = true
+	gold_mat.emission = Color(0.95, 0.72, 0.12)
+	gold_mat.emission_energy_multiplier = 1.4
+	gold_mat.metallic = 0.75
+	gold_mat.roughness = 0.25
+	for v in GOLD_VEINS:
+		for k in range(3):
+			var crystal := MeshInstance3D.new()
+			var cm := BoxMesh.new()
+			cm.size = Vector3(1.1, 1.4 + k * 0.35, 1.1)
+			crystal.mesh = cm
+			crystal.position = v + Vector3((k - 1) * 1.0, 0.65, (k % 2) * 0.7 - 0.3)
+			crystal.rotation_degrees = Vector3(8 * k, 28 * k, -6 * k)
+			crystal.material_override = gold_mat
+			props_root.add_child(crystal)
+
+	# Les 2 Portails Arcaniques 3D (Domaine <-> Front)
+	_build_arcane_portal(DOMAINE_PORTAL_POS)
+	_build_arcane_portal(FRONT_PORTAL_POS)
+
+func _build_arcane_portal(pos: Vector3) -> void:
+	var root := Node3D.new()
+	root.position = Vector3(pos.x, get_height_at(pos.x, pos.z) if pos.x > 0.0 else 0.0, pos.z)
+	props_root.add_child(root)
+
+	var stone_mat := StandardMaterial3D.new()
+	stone_mat.albedo_color = Color(0.36, 0.38, 0.46)
+	for side in [-2.0, 2.0]:
+		var pillar := MeshInstance3D.new()
+		var pm := BoxMesh.new()
+		pm.size = Vector3(1.1, 5.2, 1.1)
+		pillar.mesh = pm
+		pillar.position = Vector3(0, 2.6, side)
+		pillar.material_override = stone_mat
+		root.add_child(pillar)
+
+	var arch := MeshInstance3D.new()
+	var am := BoxMesh.new()
+	am.size = Vector3(1.2, 0.9, 5.4)
+	arch.mesh = am
+	arch.position = Vector3(0, 5.4, 0)
+	arch.material_override = stone_mat
+	root.add_child(arch)
+
+	var vortex := MeshInstance3D.new()
+	var vm := TorusMesh.new()
+	vm.inner_radius = 1.25
+	vm.outer_radius = 1.75
+	vortex.mesh = vm
+	vortex.rotation_degrees = Vector3(0, 0, 90)
+	vortex.position = Vector3(0, 2.7, 0)
+	var vmat := StandardMaterial3D.new()
+	vmat.albedo_color = Color(0.55, 0.25, 1.0, 0.85)
+	vmat.emission_enabled = true
+	vmat.emission = Color(0.45, 0.82, 1.0)
+	vmat.emission_energy_multiplier = 2.6
+	vmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	vortex.material_override = vmat
+	root.add_child(vortex)
+
+	var light := OmniLight3D.new()
+	light.light_color = Color(0.55, 0.72, 1.0)
+	light.light_energy = 3.2
+	light.omni_range = 14.0
+	light.position = Vector3(0, 3.0, 0)
+	root.add_child(light)
+
+func spawn_domain_building_mesh(type_id: String, pos: Vector3) -> Node3D:
+	var root := Node3D.new()
+	root.position = Vector3(pos.x, 0.0, pos.z)
+	props_root.add_child(root)
+
+	var roof_colors := {
+		"mine": Color(0.88, 0.68, 0.16),
+		"barracks": Color(0.18, 0.42, 0.78),
+		"archery": Color(0.18, 0.56, 0.28),
+		"stables": Color(0.58, 0.34, 0.18),
+		"mage_tower": Color(0.48, 0.20, 0.78),
+		"siege_shop": Color(0.42, 0.22, 0.16),
+		"chapel": Color(0.86, 0.88, 0.92),
+	}
+	var is_tower := type_id == "mage_tower"
+	var wall_h := 4.8 if is_tower else 2.8
+
+	var body := MeshInstance3D.new()
+	var bmesh := BoxMesh.new()
+	bmesh.size = Vector3(3.6, wall_h, 3.6) if not is_tower else Vector3(2.8, wall_h, 2.8)
+	body.mesh = bmesh
+	body.position.y = wall_h * 0.5
+	var wmat := StandardMaterial3D.new()
+	wmat.albedo_color = Color(0.76, 0.70, 0.58)
+	body.material_override = wmat
+	root.add_child(body)
+
+	var roof := MeshInstance3D.new()
+	var rmesh := CylinderMesh.new()
+	rmesh.top_radius = 0.12
+	rmesh.bottom_radius = 2.6 if not is_tower else 2.1
+	rmesh.height = 2.6 if is_tower else 2.0
+	rmesh.radial_segments = 4
+	roof.mesh = rmesh
+	roof.rotation_degrees.y = 45.0
+	roof.position.y = wall_h + (1.3 if is_tower else 1.0)
+	var rmat := StandardMaterial3D.new()
+	rmat.albedo_color = roof_colors.get(type_id, Color(0.6, 0.3, 0.2))
+	roof.material_override = rmat
+	root.add_child(roof)
+	return root
 
 func get_river_x(z: float) -> float:
 	return 60.0 + sin(z * 0.14) * 3.8
@@ -68,6 +229,8 @@ func is_water_at(x: float, z: float) -> bool:
 	return abs(x - get_river_x(z)) < 3.0
 
 func get_height_at(x: float, z: float) -> float:
+	if x < 0.0:
+		return 0.0
 	if is_water_at(x, z):
 		return -0.75
 	if is_bridge_at(x, z):
