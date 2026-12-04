@@ -16,6 +16,8 @@ var type_id: String = "infantry"
 var team: String = "ally"
 var def: Dictionary = {}
 var stance: String = "defend" # "attack" | "defend" | "retreat"
+var formation: String = "standard" # "standard" | "shieldwall" | "wedge" | "loose"
+var facing: Vector3 = Vector3(1.0, 0.0, 0.0)
 var selected: bool = false
 var alive: bool = true
 
@@ -50,6 +52,10 @@ const WEAPON_BY_UNIT := {
 	"witcher": ["res://assets/models/dagger.gltf", "res://assets/models/sword_1handed.gltf"],
 	"trebuchet": ["res://assets/models/axe_2handed.gltf", ""],
 	"supply_cart": ["res://assets/models/mug_full.gltf", ""],
+	"assassin": ["res://assets/models/dagger.gltf", "res://assets/models/dagger.gltf"],
+	"sniper": ["res://assets/models/bow_withString.gltf", ""],
+	"mana_golem": ["res://assets/models/axe_2handed.gltf", "res://assets/models/shield_square_color.gltf"],
+	"grand_archmage": ["res://assets/models/staff.gltf", "res://assets/models/spellbook_open.gltf"],
 	"runic_knight": ["res://assets/models/sword_2handed_color.gltf", "res://assets/models/shield_square_color.gltf"],
 	"fire_archer": ["res://assets/models/bow_withString.gltf", ""],
 	"royal_guard": ["res://assets/models/sword_2handed_color.gltf", "res://assets/models/shield_badge_color.gltf"],
@@ -399,7 +405,42 @@ func issue_move(dest: Vector3, world: BattleWorld3D, append: bool = false) -> vo
 		waypoints.append(Vector3(exit_x, world.get_height_at(exit_x, best_bz), best_bz))
 	waypoints.append(Vector3(dest.x, world.get_height_at(dest.x, dest.z), dest.z))
 
-func apply_damage(raw_dmg: float, armor_bonus: float, is_monster_bonus: float = 1.0) -> void:
+func set_formation(form: String) -> void:
+	if not GameData.FORMATIONS.has(form):
+		return
+	formation = form
+	var cnt := soldiers.size()
+	if cnt <= 1:
+		return
+	for i in range(cnt):
+		var off := Vector3.ZERO
+		if form == "shieldwall":
+			# Ligne serrée compacte
+			var row := i / 3
+			var col := i % 3
+			off = Vector3((row - 0.5) * 0.95, 0.0, (col - 1.0) * 1.05)
+		elif form == "wedge":
+			# Triangle de charge en pointe
+			var tier := 0 if i == 0 else (1 if i <= 2 else 2)
+			var slot := 0.0 if i == 0 else ((i - 1.5) * 1.45 if i <= 2 else (i - 4.0) * 1.55)
+			off = Vector3((1.0 - tier) * 1.35, 0.0, slot)
+		elif form == "loose":
+			# Éparpillée anti-dégâts de zone
+			var cols := 3 if cnt >= 6 else 2
+			var r := i / cols
+			var c := i % cols
+			off = Vector3((r - 0.5) * 2.45, 0.0, (c - (cols - 1) * 0.5) * 2.65)
+		else:
+			var cols := 3 if cnt >= 6 else 2
+			var r := i / cols
+			var c := i % cols
+			off = Vector3((r - 0.5) * 1.45, 0.0, (c - (cols - 1) * 0.5) * 1.55)
+		soldiers[i]["offset"] = off
+		var sn: Node3D = soldiers[i]["node"]
+		if is_instance_valid(sn):
+			sn.position = off
+
+func apply_damage(raw_dmg: float, armor_bonus: float, is_monster_bonus: float = 1.0, is_splash: bool = false, flank_mult: float = 1.0, extra_morale_hit: float = 0.0) -> void:
 	var living: Array[Dictionary] = []
 	for s in soldiers:
 		if s["alive"]:
@@ -408,13 +449,18 @@ func apply_damage(raw_dmg: float, armor_bonus: float, is_monster_bonus: float = 
 		alive = false
 		return
 	var target_s: Dictionary = living[randi() % living.size()]
+	var fdef: Dictionary = GameData.FORMATIONS.get(formation, GameData.FORMATIONS["standard"])
 	var stance_armor := 0.30 if stance == "defend" else 0.0
+	var form_armor := float(fdef.get("armor", 0.0))
 	var coh_armor := 0.15 if (cohesion_bonus and (type_id == "infantry" or type_id == "pikeman" or type_id == "royal_guard")) else 0.0
 	var gar_armor := 0.45 if garrison_tower_id != "" else 0.0
-	var total_armor := clampf(float(def.get("armor", 0.1)) + stance_armor + armor_bonus + coh_armor + gar_armor, 0.0, 0.86)
-	var dmg := maxf(1.0, raw_dmg * is_monster_bonus * (1.0 - total_armor))
+	var total_armor := clampf(float(def.get("armor", 0.1)) + stance_armor + form_armor + armor_bonus + coh_armor + gar_armor, 0.0, 0.88)
+	var eff_flank := 1.0 if bool(fdef.get("flank_immune", false)) else flank_mult
+	var splash_mult := float(fdef.get("splash_taken", 1.0)) if is_splash else 1.0
+	var dmg := maxf(1.0, raw_dmg * is_monster_bonus * eff_flank * splash_mult * (1.0 - total_armor))
 	target_s["hp"] -= dmg
-	morale = maxf(0.0, morale - 3.2)
+	var m_hit := 3.2 + (0.0 if bool(fdef.get("flank_immune", false)) else extra_morale_hit)
+	morale = maxf(0.0, morale - m_hit)
 	if target_s["hp"] <= 0.0:
 		target_s["hp"] = 0.0
 		target_s["alive"] = false

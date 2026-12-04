@@ -9,24 +9,24 @@ extends Node3D
 # - 6 Points Stratégiques 3D capturables
 # - Ambiances aléatoires : Normal, Neige (particules 3D), Nuit (vraies lumières chaudes, 0 malus vision)
 
-const MAP_W := 120.0
-const MAP_H := 76.0
-const GRID_X := 96
-const GRID_Z := 60
+const MAP_W := 180.0
+const MAP_H := 112.0
+const GRID_X := 128
+const GRID_Z := 80
 
 # Arrière-plan 3D du Domaine (Intendance) + Portails jumeaux Domaine <-> Front
 const DOMAINE_MIN_X := -68.0
 const DOMAINE_MAX_X := -20.0
-const DOMAINE_MIN_Z := 16.0
-const DOMAINE_MAX_Z := 60.0
-const DOMAINE_CENTER := Vector3(-44.0, 0.0, 38.0)
-const DOMAINE_PORTAL_POS := Vector3(-25.0, 0.0, 38.0)
-const FRONT_PORTAL_POS := Vector3(17.5, 0.0, 38.0)
+const DOMAINE_MIN_Z := 34.0
+const DOMAINE_MAX_Z := 78.0
+const DOMAINE_CENTER := Vector3(-44.0, 0.0, 56.0)
+const DOMAINE_PORTAL_POS := Vector3(-25.0, 0.0, 56.0)
+const FRONT_PORTAL_POS := Vector3(22.0, 0.0, 56.0)
 const GOLD_VEINS := [
-	Vector3(-58.0, 0.0, 24.0),
-	Vector3(-58.0, 0.0, 52.0),
-	Vector3(-44.0, 0.0, 22.0),
-	Vector3(-44.0, 0.0, 54.0),
+	Vector3(-58.0, 0.0, 42.0),
+	Vector3(-58.0, 0.0, 70.0),
+	Vector3(-44.0, 0.0, 40.0),
+	Vector3(-44.0, 0.0, 72.0),
 ]
 
 var ambiance := "clear" # "clear" | "night" (neige retirée pour le moment)
@@ -41,16 +41,19 @@ var water_mesh: MeshInstance3D
 var snow_particles: GPUParticles3D
 var props_root: Node3D
 
-# 6 collines stratégiques (cx, cz, rx, rz, height)
+# 8 collines stratégiques sur les 3 couloirs (Nord montagneux, Centre, Sud)
 const HILLS := [
-	{"cx": 34.0, "cz": 14.0, "rx": 11.0, "rz": 8.0, "h": 3.4},
-	{"cx": 33.0, "cz": 60.0, "rx": 11.0, "rz": 8.5, "h": 3.4},
-	{"cx": 76.0, "cz": 36.0, "rx": 12.0, "rz": 9.5, "h": 3.8},
-	{"cx": 80.0, "cz": 12.0, "rx": 10.5, "rz": 7.5, "h": 2.8},
-	{"cx": 80.0, "cz": 62.0, "rx": 10.5, "rz": 8.0, "h": 2.8},
+	{"cx": 48.0, "cz": 18.0, "rx": 14.0, "rz": 10.0, "h": 3.8},
+	{"cx": 46.0, "cz": 92.0, "rx": 13.0, "rz": 10.0, "h": 3.4},
+	{"cx": 64.0, "cz": 54.0, "rx": 11.0, "rz": 9.0, "h": 2.8},
+	{"cx": 114.0, "cz": 54.0, "rx": 14.0, "rz": 11.0, "h": 4.0},
+	{"cx": 124.0, "cz": 18.0, "rx": 14.0, "rz": 10.0, "h": 3.6},
+	{"cx": 126.0, "cz": 92.0, "rx": 13.0, "rz": 10.0, "h": 3.2},
+	{"cx": 88.0, "cz": 8.0, "rx": 11.0, "rz": 7.0, "h": 3.2},
+	{"cx": 146.0, "cz": 56.0, "rx": 12.0, "rz": 10.0, "h": 3.0},
 ]
 
-const BRIDGE_ZS := [18.0, 38.0, 58.0]
+const BRIDGE_ZS := [24.0, 56.0, 88.0]
 
 func _ready() -> void:
 	props_root = Node3D.new()
@@ -120,7 +123,7 @@ func _build_domaine_and_portals() -> void:
 	var rmesh := BoxMesh.new()
 	rmesh.size = Vector3(38.0, 0.14, 5.2)
 	road.mesh = rmesh
-	road.position = Vector3(-44.0, 0.02, 38.0)
+	road.position = Vector3(-44.0, 0.02, 56.0)
 	var rmat := StandardMaterial3D.new()
 	rmat.albedo_color = Color(0.56, 0.52, 0.44)
 	road.material_override = rmat
@@ -159,30 +162,30 @@ func _build_domaine_and_portals() -> void:
 	_build_citadels_and_village()
 
 func _build_citadels_and_village() -> void:
-	# Citadelle Alliée & Village médiéval à l'Ouest du Front
-	var ally_castle := _spawn_gltf("res://assets/models/medieval/building_castle_blue.gltf", 4.4, 90.0)
+	# Citadelle Alliée & Village médiéval à l'Ouest du Front (180x112)
+	var ally_castle := _spawn_gltf("res://assets/models/medieval/building_castle_blue.gltf", 4.8, 90.0)
 	if ally_castle:
-		ally_castle.position = Vector3(8.5, get_height_at(8.5, 38.0), 38.0)
+		ally_castle.position = Vector3(11.0, get_height_at(11.0, 56.0), 56.0)
 		props_root.add_child(ally_castle)
-	for hp in [[10.5, 29.0, 45.0], [11.0, 47.0, -35.0]]:
-		var home := _spawn_gltf("res://assets/models/medieval/building_home_A_blue.gltf", 2.8, float(hp[2]))
+	for hp in [[13.0, 44.0, 45.0], [13.5, 68.0, -35.0], [10.0, 76.0, 15.0]]:
+		var home := _spawn_gltf("res://assets/models/medieval/building_home_A_blue.gltf", 2.9, float(hp[2]))
 		if home:
 			home.position = Vector3(float(hp[0]), get_height_at(float(hp[0]), float(hp[1])), float(hp[1]))
 			props_root.add_child(home)
-	var mill := _spawn_gltf("res://assets/models/medieval/building_windmill_blue.gltf", 3.0, 20.0)
+	var mill := _spawn_gltf("res://assets/models/medieval/building_windmill_blue.gltf", 3.2, 20.0)
 	if mill:
-		mill.position = Vector3(9.5, get_height_at(9.5, 22.0), 22.0)
+		mill.position = Vector3(12.0, get_height_at(12.0, 34.0), 34.0)
 		props_root.add_child(mill)
 
 	# Forteresse Sombre Ennemie à l'Est du Front
-	var enemy_castle := _spawn_gltf("res://assets/models/medieval/building_castle_red.gltf", 4.8, -90.0)
+	var enemy_castle := _spawn_gltf("res://assets/models/medieval/building_castle_red.gltf", 5.2, -90.0)
 	if enemy_castle:
-		enemy_castle.position = Vector3(111.5, get_height_at(111.5, 38.0), 38.0)
+		enemy_castle.position = Vector3(168.0, get_height_at(168.0, 56.0), 56.0)
 		props_root.add_child(enemy_castle)
-	for bz in [32.0, 44.0]:
-		var ban := _spawn_gltf("res://assets/models/dungeon/banner_red.gltf", 1.8, -90.0)
+	for bz in [48.0, 64.0]:
+		var ban := _spawn_gltf("res://assets/models/dungeon/banner_red.gltf", 2.0, -90.0)
 		if ban:
-			ban.position = Vector3(106.5, get_height_at(106.5, bz), bz)
+			ban.position = Vector3(162.0, get_height_at(162.0, bz), bz)
 			props_root.add_child(ban)
 
 func _build_arcane_portal(pos: Vector3) -> void:
@@ -252,15 +255,20 @@ func spawn_domain_building_mesh(type_id: String, pos: Vector3) -> Node3D:
 	var model_map := {
 		"mine": "res://assets/models/medieval/building_mine_blue.gltf",
 		"barracks": "res://assets/models/medieval/building_barracks_blue.gltf",
+		"pike_hall": "res://assets/models/medieval/building_barracks_blue.gltf",
 		"archery": "res://assets/models/medieval/building_archeryrange_blue.gltf",
+		"assassin_guild": "res://assets/models/medieval/building_home_A_blue.gltf",
+		"sniper_lodge": "res://assets/models/medieval/building_archeryrange_blue.gltf",
 		"stables": "res://assets/models/medieval/building_blacksmith_blue.gltf",
 		"mage_tower": "res://assets/models/medieval/building_tower_B_blue.gltf",
+		"golem_forge": "res://assets/models/medieval/building_blacksmith_blue.gltf",
+		"archmage_sanctum": "res://assets/models/medieval/building_tower_B_blue.gltf",
 		"siege_shop": "res://assets/models/medieval/building_tower_catapult_blue.gltf",
 		"chapel": "res://assets/models/medieval/building_church_blue.gltf",
 	}
 	var mpath: String = model_map.get(type_id, "")
 	if mpath != "":
-		var b_gltf := _spawn_gltf(mpath, 3.1 if type_id == "mage_tower" else 2.85, 90.0)
+		var b_gltf := _spawn_gltf(mpath, 3.2 if (type_id == "mage_tower" or type_id == "archmage_sanctum") else 2.85, 90.0)
 		if b_gltf:
 			root.add_child(b_gltf)
 			return root
@@ -303,7 +311,7 @@ func spawn_domain_building_mesh(type_id: String, pos: Vector3) -> Node3D:
 	return root
 
 func get_river_x(z: float) -> float:
-	return 60.0 + sin(z * 0.14) * 3.8
+	return 90.0 + sin(z * 0.10) * 5.2
 
 func is_bridge_at(x: float, z: float) -> bool:
 	var rx := get_river_x(z)
@@ -534,7 +542,7 @@ func _terrain_color(p: Vector3) -> Color:
 	# Routes vers les 3 ponts
 	var on_road := false
 	for bz in BRIDGE_ZS:
-		if abs(p.z - bz) < 2.1 and p.x > 14.0 and p.x < 104.0 and p.y < 0.7:
+		if abs(p.z - bz) < 2.4 and p.x > 18.0 and p.x < 160.0 and p.y < 0.7:
 			on_road = true
 			break
 	if on_road:
@@ -544,10 +552,10 @@ func _terrain_color(p: Vector3) -> Color:
 	if slope > 0.38 and p.y > 0.25:
 		return Color(0.58, 0.62, 0.68) if is_snow else Color(0.46, 0.36, 0.27)
 	# Terres sombres ennemies à l'Est
-	if p.x > 88.0:
+	if p.x > 136.0:
 		return Color(0.58, 0.62, 0.66) if is_snow else Color(0.28, 0.25, 0.24)
 	# Village pavé à l'Ouest
-	if p.x < 22.0 and p.z > 24.0 and p.z < 52.0:
+	if p.x < 28.0 and p.z > 36.0 and p.z < 76.0:
 		return Color(0.75, 0.79, 0.84) if is_snow else Color(0.52, 0.54, 0.58)
 	# Prairie / Colline
 	var noise := sin(p.x * 0.45) * cos(p.z * 0.45) * 0.04
@@ -602,13 +610,17 @@ func _build_bridges() -> void:
 			props_root.add_child(wall)
 
 func _build_capture_points() -> void:
+	# 9 Points Stratégiques sur les 3 couloirs (Nord, Centre, Sud)
 	var defs := [
-		{"id": "cp_nw", "name": "Tour Nord-Ouest", "pos": Vector3(34.0, 0, 14.0)},
-		{"id": "cp_sw", "name": "Crête Sud-Ouest", "pos": Vector3(33.0, 0, 60.0)},
-		{"id": "cp_mid", "name": "Pont Central", "pos": Vector3(54.0, 0, 38.0)},
-		{"id": "cp_east", "name": "Colline Centrale", "pos": Vector3(76.0, 0, 36.0)},
-		{"id": "cp_ne", "name": "Mine Nord-Est", "pos": Vector3(80.0, 0, 12.0)},
-		{"id": "cp_se", "name": "Autel Sud-Est", "pos": Vector3(80.0, 0, 62.0)},
+		{"id": "cp_nw", "name": "Passe Nord-Ouest", "pos": Vector3(48.0, 0, 18.0)},
+		{"id": "cp_wc", "name": "Carrefour Ouest", "pos": Vector3(64.0, 0, 54.0)},
+		{"id": "cp_sw", "name": "Crête Sud-Ouest", "pos": Vector3(46.0, 0, 92.0)},
+		{"id": "cp_mn", "name": "Pont du Nord", "pos": Vector3(84.0, 0, 24.0)},
+		{"id": "cp_mid", "name": "Pont Central", "pos": Vector3(84.0, 0, 56.0)},
+		{"id": "cp_ms", "name": "Pont du Sud", "pos": Vector3(84.0, 0, 88.0)},
+		{"id": "cp_ne", "name": "Bastion Nord-Est", "pos": Vector3(124.0, 0, 18.0)},
+		{"id": "cp_east", "name": "Colline Centrale", "pos": Vector3(114.0, 0, 54.0)},
+		{"id": "cp_se", "name": "Autel Sud-Est", "pos": Vector3(126.0, 0, 92.0)},
 	]
 	for d in defs:
 		var p: Vector3 = d["pos"]
@@ -659,12 +671,14 @@ func _build_capture_points() -> void:
 
 func _build_towers() -> void:
 	var specs := [
-		{"id": "tw_ally_1", "pos": Vector3(16.0, 0, 28.0), "team": "ally", "hp": 700.0},
-		{"id": "tw_ally_2", "pos": Vector3(16.0, 0, 48.0), "team": "ally", "hp": 700.0},
-		{"id": "tw_ally_3", "pos": Vector3(46.0, 0, 31.0), "team": "ally", "hp": 750.0},
-		{"id": "tw_enemy_1", "pos": Vector3(102.0, 0, 20.0), "team": "enemy", "hp": 950.0},
-		{"id": "tw_enemy_2", "pos": Vector3(105.0, 0, 38.0), "team": "enemy", "hp": 1150.0},
-		{"id": "tw_enemy_3", "pos": Vector3(102.0, 0, 56.0), "team": "enemy", "hp": 950.0},
+		{"id": "tw_ally_1", "pos": Vector3(24.0, 0, 36.0), "team": "ally", "hp": 750.0},
+		{"id": "tw_ally_2", "pos": Vector3(24.0, 0, 76.0), "team": "ally", "hp": 750.0},
+		{"id": "tw_ally_3", "pos": Vector3(68.0, 0, 32.0), "team": "ally", "hp": 800.0},
+		{"id": "tw_ally_4", "pos": Vector3(68.0, 0, 78.0), "team": "ally", "hp": 800.0},
+		{"id": "tw_enemy_1", "pos": Vector3(148.0, 0, 24.0), "team": "enemy", "hp": 1000.0},
+		{"id": "tw_enemy_2", "pos": Vector3(154.0, 0, 56.0), "team": "enemy", "hp": 1250.0},
+		{"id": "tw_enemy_3", "pos": Vector3(148.0, 0, 88.0), "team": "enemy", "hp": 1000.0},
+		{"id": "tw_enemy_4", "pos": Vector3(114.0, 0, 74.0), "team": "enemy", "hp": 950.0},
 	]
 	var stone_mat := StandardMaterial3D.new()
 	stone_mat.albedo_color = Color(0.45, 0.46, 0.50)
@@ -723,13 +737,17 @@ func _build_towers() -> void:
 
 func _build_forests() -> void:
 	var groves := [
-		Rect2(24, 22, 12, 10),
-		Rect2(36, 42, 12, 10),
-		Rect2(47, 16, 8, 9),
-		Rect2(66, 16, 10, 9),
-		Rect2(65, 45, 11, 10),
-		Rect2(88, 22, 9, 10),
-		Rect2(88, 44, 9, 10),
+		Rect2(34, 30, 14, 14),
+		Rect2(54, 68, 16, 14),
+		Rect2(66, 12, 12, 11),
+		Rect2(72, 92, 14, 12),
+		Rect2(102, 26, 14, 12),
+		Rect2(100, 70, 14, 14),
+		Rect2(130, 34, 13, 13),
+		Rect2(132, 68, 14, 13),
+		Rect2(30, 82, 12, 12),
+		Rect2(142, 10, 12, 10),
+		Rect2(142, 92, 12, 12),
 	]
 	var trunk_mat := StandardMaterial3D.new()
 	trunk_mat.albedo_color = Color(0.36, 0.22, 0.13)

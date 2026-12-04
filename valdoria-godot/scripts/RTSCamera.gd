@@ -7,15 +7,15 @@ extends Node3D
 # - Clic droit glissé : rotation 360° + inclinaison verticale naturelle
 # - Touche C : réinitialiser l'angle
 
-var target_pos := Vector3(44.0, 0.0, 38.0)
+var target_pos := Vector3(58.0, 0.0, 56.0)
 var view_zone := "front" # "front" | "domaine"
-var saved_front_pos := Vector3(44.0, 0.0, 38.0)
+var saved_front_pos := Vector3(58.0, 0.0, 56.0)
 var yaw := 0.0
 var pitch := -0.78 # radians (~ -45°)
-var distance := 38.0
+var distance := 46.0
 
 var min_dist := 14.0
-var max_dist := 78.0
+var max_dist := 105.0
 var min_pitch := -1.25
 var max_pitch := -0.34
 
@@ -25,7 +25,7 @@ func _ready() -> void:
 	camera = Camera3D.new()
 	camera.fov = 48.0
 	camera.near = 0.5
-	camera.far = 260.0
+	camera.far = 360.0
 	add_child(camera)
 	_apply_transform(1.0)
 

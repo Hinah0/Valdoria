@@ -27,9 +27,11 @@ var next_reg_id := 1
 var next_bld_id := 1
 
 # État de la partie
+var selected_general_id := "knight_gen"
+var round_scout_text := ""
 var round_num := 1
 var best_round := 1
-var phase := "deployment" # "deployment" | "playing" | "draft" | "defeat"
+var phase := "general_select" # "general_select" | "deployment" | "playing" | "draft" | "defeat"
 var deploy_timer := 30.0
 var paused := false
 var active_role := "commander" # "commander" | "steward"
@@ -72,6 +74,8 @@ var lbl_units: Label
 var lbl_ambiance: Label
 var deploy_bar: PanelContainer
 var lbl_deploy: Label
+var lbl_scout_intel: Label
+var general_overlay: ColorRect
 var lbl_banner: Label
 var banner_timer := 0.0
 var settings_menu: PanelContainer
@@ -87,6 +91,7 @@ var lbl_sel_stats: Label
 var passives_box: HBoxContainer
 var btn_exit_garrison: Button
 var stance_btns: Dictionary = {}
+var formation_btns: Dictionary = {}
 
 var dock_steward: PanelContainer
 var steward_bld_list: VBoxContainer
@@ -183,16 +188,32 @@ func _start_new_game() -> void:
 	domain_buildings.append({"id": next_bld_id, "type_id": "mine", "pos": init_mine_pos, "node": init_mine_node, "progress": 0.0, "paused": false})
 	next_bld_id += 1
 
-	# Garnison alliée de départ en 3D
-	_spawn_regiment("infantry", Vector3(30.0, 0, 36.0), "defend")
-	_spawn_regiment("pikeman", Vector3(30.0, 0, 52.0), "defend")
-	_spawn_regiment("archer", Vector3(33.0, 0, 15.0), "defend")
-	_spawn_regiment("knight", Vector3(24.0, 0, 38.0), "attack")
-	_spawn_regiment("mage", Vector3(22.0, 0, 32.0), "defend")
-	_spawn_regiment("healer", Vector3(24.0, 0, 44.0), "defend")
-	_spawn_regiment("witcher", Vector3(28.0, 0, 26.0), "attack")
+	# Ouvre la sélection du Général (conditionne unités de départ, bâtiments & bonus)
+	phase = "general_select"
+	draft_overlay.visible = false
+	if general_overlay:
+		general_overlay.visible = true
+	_refresh_hud()
 
+func _select_general(gid: String) -> void:
+	if not GameData.GENERALS.has(gid):
+		return
+	selected_general_id = gid
+	var gdef: Dictionary = GameData.GENERALS[gid]
+	if general_overlay:
+		general_overlay.visible = false
+	# Garnison alliée de départ conditionnée par le Général choisi !
+	var starts: Array = gdef["start_units"]
+	for i in range(starts.size()):
+		var utype: String = starts[i]
+		var hp_s := 1.20 if (gid == "knight_gen" and (utype == "infantry" or utype == "pikeman" or utype == "knight")) else 1.0
+		var z_pos := 38.0 + i * 12.0
+		var x_pos := 36.0 if utype != "trebuchet" and utype != "healer" else 28.0
+		_spawn_regiment(utype, Vector3(x_pos, 0, z_pos), "defend", hp_s)
+	_rebuild_steward_build_buttons()
+	sfx.play("horn")
 	_begin_round(1)
+	_show_banner("%s (%s) prend le commandement !" % [gdef["name"], gdef["title"]], 3.5)
 
 func _begin_round(rnum: int) -> void:
 	round_num = rnum
@@ -227,30 +248,54 @@ func _begin_round(rnum: int) -> void:
 
 func _spawn_round_enemies(rnum: int) -> void:
 	var hp_mult := 1.0 + (rnum - 1) * 0.16
+	var north_tags: Array[String] = []
+	var mid_tags: Array[String] = []
+	var south_tags: Array[String] = []
 	if rnum == 1:
-		_spawn_regiment("orc_infantry", Vector3(92.0, 0, 38.0), "defend", hp_mult)
-		_spawn_regiment("orc_archer", Vector3(88.0, 0, 30.0), "defend", hp_mult)
-		_spawn_regiment("demon", Vector3(92.0, 0, 56.0), "defend", hp_mult)
+		_spawn_regiment("orc_infantry", Vector3(148.0, 0, 56.0), "defend", hp_mult)
+		mid_tags.append("Orques")
+		_spawn_regiment("orc_archer", Vector3(144.0, 0, 24.0), "defend", hp_mult)
+		north_tags.append("Archers")
+		_spawn_regiment("demon", Vector3(150.0, 0, 88.0), "defend", hp_mult)
+		south_tags.append("Démons flanqueurs")
 		enemy_reserves = ["demon", "orc_archer", "blood_monster"]
 	elif rnum == 2:
-		_spawn_regiment("orc_infantry", Vector3(94.0, 0, 36.0), "defend", hp_mult)
-		_spawn_regiment("blood_monster", Vector3(92.0, 0, 42.0), "defend", hp_mult)
-		_spawn_regiment("demon", Vector3(92.0, 0, 56.0), "defend", hp_mult)
-		_spawn_regiment("orc_archer", Vector3(88.0, 0, 20.0), "defend", hp_mult)
+		_spawn_regiment("orc_infantry", Vector3(150.0, 0, 52.0), "defend", hp_mult)
+		_spawn_regiment("blood_monster", Vector3(152.0, 0, 60.0), "defend", hp_mult)
+		mid_tags.append("Orques + Abomination")
+		_spawn_regiment("demon", Vector3(148.0, 0, 88.0), "defend", hp_mult)
+		south_tags.append("Démons flanqueurs")
+		_spawn_regiment("orc_archer", Vector3(144.0, 0, 24.0), "defend", hp_mult)
+		north_tags.append("Archers sur colline")
 		enemy_reserves = ["demon", "blood_monster", "orc_archer", "orc_infantry"]
 	else:
 		if rnum % 3 == 0:
-			_spawn_regiment("warlord_boss", Vector3(98.0, 0, 38.0), "defend", hp_mult)
+			_spawn_regiment("warlord_boss", Vector3(158.0, 0, 56.0), "defend", hp_mult)
+			mid_tags.append("BOSS Seigneur de Guerre")
 		for i in range(mini(4, 1 + rnum / 2)):
-			_spawn_regiment("demon", Vector3(92.0, 0, 18.0 + i * 13.0), "defend", hp_mult)
+			var lz: float = BattleWorld3D.BRIDGE_ZS[i % 3]
+			_spawn_regiment("demon", Vector3(150.0, 0, lz), "defend", hp_mult)
+			if i % 3 == 0 and not north_tags.has("Démons"): north_tags.append("Démons")
+			elif i % 3 == 2 and not south_tags.has("Démons"): south_tags.append("Démons")
 		for i in range(mini(3, 1 + rnum / 2)):
-			_spawn_regiment("blood_monster", Vector3(95.0, 0, 24.0 + i * 15.0), "defend", hp_mult)
+			var lz: float = BattleWorld3D.BRIDGE_ZS[(i + 1) % 3]
+			_spawn_regiment("blood_monster", Vector3(154.0, 0, lz), "defend", hp_mult)
+			if (i + 1) % 3 == 1 and not mid_tags.has("Abominations"): mid_tags.append("Abominations")
 		for i in range(mini(3, 1 + rnum / 3)):
-			_spawn_regiment("orc_archer", Vector3(88.0, 0, 22.0 + i * 16.0), "defend", hp_mult)
+			_spawn_regiment("orc_archer", Vector3(142.0, 0, 24.0 + i * 32.0), "defend", hp_mult)
+		if north_tags.is_empty(): north_tags.append("Éclaireurs")
+		if mid_tags.is_empty(): mid_tags.append("Horde Orque")
+		if south_tags.is_empty(): south_tags.append("Archers")
 		enemy_reserves.clear()
 		var epool := ["demon", "blood_monster", "orc_infantry", "orc_archer"]
 		for i in range(mini(10, 3 + rnum)):
 			enemy_reserves.append(epool[i % epool.size()])
+	round_scout_text = "ÉCLAIREUR — Nord: %s | Centre: %s | Sud: %s (+%d réserves)" % [
+		", ".join(north_tags) if not north_tags.is_empty() else "Calme",
+		", ".join(mid_tags) if not mid_tags.is_empty() else "Calme",
+		", ".join(south_tags) if not south_tags.is_empty() else "Calme",
+		enemy_reserves.size()
+	]
 	enemy_spawn_timer = 11.0
 
 func _spawn_regiment(type_id: String, pos: Vector3, st: String, hp_scale: float = 1.0) -> Regiment3D:
@@ -275,11 +320,19 @@ func _launch_combat() -> void:
 func _assign_enemy_order(r: Regiment3D) -> void:
 	if r.def.get("ranged", false):
 		r.stance = "defend"
-		r.issue_move(Vector3(76.0, 0, 36.0), world, false)
+		# Les archers prennent les collines dominantes !
+		var hill_z := 18.0 if r.position.z < 40.0 else (92.0 if r.position.z > 72.0 else 54.0)
+		r.issue_move(Vector3(114.0, 0, hill_z), world, false)
+	elif r.type_id == "demon":
+		# Les Démons contournent par les flancs Nord/Sud pour frapper les arrières alliés !
+		r.stance = "attack"
+		var flank_z := 18.0 if r.position.z < 56.0 else 92.0
+		r.issue_move(Vector3(64.0, 0, flank_z), world, false)
+		r.issue_move(Vector3(28.0, 0, 56.0), world, true)
 	else:
 		r.stance = "attack"
 		var bz: float = BattleWorld3D.BRIDGE_ZS[randi() % BattleWorld3D.BRIDGE_ZS.size()]
-		r.issue_move(Vector3(32.0, 0, bz), world, false)
+		r.issue_move(Vector3(44.0, 0, bz), world, false)
 
 func _process(delta: float) -> void:
 	if banner_timer > 0.0:
@@ -414,7 +467,7 @@ func _update_domain_production(delta: float) -> void:
 			sfx.play("heal")
 			var spawn_p := BattleWorld3D.FRONT_PORTAL_POS + Vector3(3.2, 0.0, randf_range(-2.0, 2.0))
 			var reg := _spawn_regiment(m["type_id"], spawn_p, "attack")
-			reg.issue_move(Vector3(34.0, 0, 38.0), world, false)
+			reg.issue_move(Vector3(42.0, 0, 56.0), world, false)
 			_show_banner("Portail : %s téléporté(s) sur le Front !" % reg.def["name"], 2.4)
 		else:
 			mp += to_p.normalized() * 8.5 * delta
@@ -431,7 +484,7 @@ func _update_enemy_spawns(delta: float) -> void:
 		var etype: String = enemy_reserves.pop_front()
 		var bz: float = BattleWorld3D.BRIDGE_ZS[randi() % BattleWorld3D.BRIDGE_ZS.size()]
 		var hp_mult := 1.0 + (round_num - 1) * 0.16
-		var reg := _spawn_regiment(etype, Vector3(106.0, 0, bz), "attack", hp_mult)
+		var reg := _spawn_regiment(etype, Vector3(160.0, 0, bz), "attack", hp_mult)
 		_assign_enemy_order(reg)
 
 func _update_capture_points(delta: float) -> void:
@@ -481,11 +534,16 @@ func _update_regiments_combat(delta: float) -> void:
 		if r.stealth_reveal_timer > 0.0:
 			r.stealth_reveal_timer = maxf(0.0, r.stealth_reveal_timer - delta)
 
+		# Régénération arcanique des Golems de Mana (Doctrine Général Lyra)
+		if r.team == "ally" and r.def.get("is_golem", false) and selected_general_id == "mage_gen":
+			var reg_rate := 20.0 if unlocked_passives.has("gol_crystal") else 10.0
+			r.heal_and_revive(reg_rate * delta)
+
 		# Déroute si moral < 18 %, regroupement à 45 %
 		if r.morale < 18.0 and not r.routed and not r.def.get("is_boss", false) and r.garrison_tower_id == "":
 			r.routed = true
 			r.stance = "retreat"
-			var flee_x := 16.0 if r.team == "ally" else 104.0
+			var flee_x := 20.0 if r.team == "ally" else 160.0
 			r.issue_move(Vector3(flee_x, 0, r.position.z), world, false)
 			if r.team == "ally":
 				_show_banner("%s en DÉROUTE ! Envoyez le Cor ou un Chariot !" % r.def["name"], 2.4)
@@ -654,6 +712,7 @@ func _step_regiment_move(r: Regiment3D, delta: float) -> bool:
 	var dir := to_wp / dist
 	r.position.x += dir.x * step
 	r.position.z += dir.z * step
+	r.facing = Vector3(dir.x, 0.0, dir.z).normalized()
 	var target_y := world.get_height_at(r.position.x, r.position.z)
 	r.position.y = lerpf(r.position.y, target_y, clampf(delta * 12.0, 0.0, 1.0))
 
@@ -746,13 +805,32 @@ func _fire_soldier_attack(attacker: Regiment3D, s: Dictionary, target: Regiment3
 			sfx.play("sword")
 		Effects3D.spawn_hit_spark(fx_root, target.position, Color(1.0, 0.85, 0.35) if attacker.team == "ally" else Color(1.0, 0.35, 0.35))
 		var armor_b := _relic_sum("all_armor") if target.team == "ally" else 0.0
+		if target.team == "ally" and selected_general_id == "knight_gen" and target.formation == "shieldwall":
+			armor_b += 0.12
+		# Calcul de Prise de Flanc (+30%) et Attaque dans le Dos (+60% + choc de moral)
+		var to_atk := (attacker.position - target.position)
+		to_atk.y = 0.0
+		var flank_mult := 1.0
+		var morale_shock := 0.0
+		if to_atk.length() > 0.1 and target.facing.length() > 0.1:
+			var dot := target.facing.normalized().dot(to_atk.normalized())
+			if dot < -0.45:
+				flank_mult = 1.60 * float(attacker.def.get("backstab_mult", 1.0))
+				morale_shock = 12.0
+				if attacker.team == "ally" and selected_general_id == "archer_gen":
+					flank_mult += 0.25
+			elif dot < 0.25:
+				flank_mult = 1.30
+				morale_shock = 5.0
+				if attacker.team == "ally" and selected_general_id == "archer_gen":
+					flank_mult += 0.15
 		var splash := float(attacker.def.get("splash", 0.0))
 		if splash > 0.0:
 			_apply_splash(target.position, splash, dmg, attacker.team)
 		else:
-			target.apply_damage(dmg, armor_b, anti)
+			target.apply_damage(dmg, armor_b, anti, false, flank_mult, morale_shock)
 			if not target.alive and target.team == "enemy":
-				gold += float(target.def.get("bounty", 35))
+				_add_gold_capped(float(target.def.get("bounty", 35)))
 
 func _update_projectiles(delta: float) -> void:
 	for i in range(projectiles.size() - 1, -1, -1):
@@ -792,9 +870,9 @@ func _apply_splash(center: Vector3, radius: float, raw_dmg: float, attacker_team
 			continue
 		if r.position.distance_to(center) <= radius + 1.5:
 			var armor_b := _relic_sum("all_armor") if r.team == "ally" else 0.0
-			r.apply_damage(raw_dmg, armor_b, 1.0)
+			r.apply_damage(raw_dmg, armor_b, 1.0, true)
 			if not r.alive and r.team == "enemy":
-				gold += float(r.def.get("bounty", 35))
+				_add_gold_capped(float(r.def.get("bounty", 35)))
 
 func _spawn_fire_zone(pos: Vector3, radius: float, team: String, dps: float, dur: float) -> void:
 	var disc := MeshInstance3D.new()
@@ -1180,10 +1258,14 @@ func _get_eff_range(r: Regiment3D) -> float:
 	if r.team == "ally":
 		if r.type_id == "archer" and unlocked_passives.has("arc_barbed"):
 			base *= 1.18
+		if r.type_id == "sniper" and unlocked_passives.has("sni_pierce"):
+			base *= 1.15
 		if r.type_id == "pikeman" and unlocked_passives.has("pik_longpikes"):
 			base *= 1.30
-		if r.type_id == "archer":
+		if r.type_id == "archer" or r.type_id == "sniper":
 			base *= (1.0 + _relic_sum("archer_range"))
+			if selected_general_id == "archer_gen":
+				base *= 1.15
 	var elev := world.get_elevation_level(r.position.x, r.position.z)
 	if elev > 0:
 		base *= (1.0 + elev * 0.30)
@@ -1193,6 +1275,8 @@ func _get_eff_range(r: Regiment3D) -> float:
 
 func _get_eff_damage(r: Regiment3D) -> float:
 	var dmg := float(r.def.get("damage", 15.0))
+	var fdef: Dictionary = GameData.FORMATIONS.get(r.formation, GameData.FORMATIONS["standard"])
+	dmg *= float(fdef.get("dmg_mult", 1.0))
 	if r.stance == "attack":
 		dmg *= 1.15
 	if r.rally_buff_timer > 0.0:
@@ -1205,24 +1289,32 @@ func _get_eff_damage(r: Regiment3D) -> float:
 			dmg *= 1.28
 		if r.type_id == "archer" and unlocked_passives.has("arc_barbed"):
 			dmg *= 1.25
+		if r.type_id == "assassin" and unlocked_passives.has("ass_venom"):
+			dmg *= 1.30
+		if r.type_id == "sniper" and unlocked_passives.has("sni_pierce"):
+			dmg *= 1.28
 		if r.type_id == "knight" and unlocked_passives.has("kni_charge"):
 			dmg *= 1.30
-		if r.type_id == "mage" and unlocked_passives.has("mag_arcanecore"):
+		if (r.type_id == "mage" and unlocked_passives.has("mag_arcanecore")) or (r.type_id == "grand_archmage" and unlocked_passives.has("gma_nova")):
 			dmg *= 1.30
 		if r.type_id == "witcher" and unlocked_passives.has("wit_elixirs"):
 			dmg *= 1.30
-		if r.type_id == "archer":
+		if r.type_id == "archer" or r.type_id == "sniper":
 			dmg *= (1.0 + _relic_sum("archer_dmg"))
 		elif r.type_id == "knight":
 			dmg *= (1.0 + _relic_sum("knight_dmg"))
 		elif r.type_id == "infantry" or r.type_id == "pikeman":
 			dmg *= (1.0 + _relic_sum("inf_dmg"))
-		elif r.type_id == "mage":
+		elif r.type_id == "mage" or r.type_id == "grand_archmage":
 			dmg *= (1.0 + _relic_sum("mage_dmg"))
+			if selected_general_id == "mage_gen":
+				dmg *= 1.22
 	return dmg
 
 func _get_eff_speed(r: Regiment3D) -> float:
 	var spd := float(r.def.get("speed", 6.0))
+	var fdef: Dictionary = GameData.FORMATIONS.get(r.formation, GameData.FORMATIONS["standard"])
+	spd *= float(fdef.get("speed_mult", 1.0))
 	if r.frost_timer > 0.0:
 		spd *= 0.50
 	if r.stance == "retreat":
@@ -1230,9 +1322,17 @@ func _get_eff_speed(r: Regiment3D) -> float:
 	if r.team == "ally":
 		if r.type_id == "knight" and unlocked_passives.has("kni_charge"):
 			spd *= 1.18
+		if r.type_id == "assassin" and unlocked_passives.has("ass_venom"):
+			spd *= 1.20
 		if r.type_id == "witcher" and unlocked_passives.has("wit_elixirs"):
 			spd *= 1.20
 	return spd
+
+func _set_selected_formation(form: String) -> void:
+	for r in _get_selected_allies():
+		r.set_formation(form)
+	sfx.play("select")
+	_refresh_hud()
 
 func _has_any_passive(type_id: String) -> bool:
 	for p in GameData.PASSIVES.get(type_id, []):
@@ -1495,17 +1595,20 @@ func _build_ui() -> void:
 	)
 	sm_vb.add_child(b_reset)
 
-	# 2. Barre de Phase de Déploiement (30s)
+	# 2. Barre de Phase de Déploiement (30s) + Rapport d'Éclaireur par couloir
 	deploy_bar = _make_wood_panel("royal")
 	deploy_bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	deploy_bar.offset_left = -310
-	deploy_bar.offset_right = 310
-	deploy_bar.offset_top = 66
-	deploy_bar.offset_bottom = 114
+	deploy_bar.offset_left = -380
+	deploy_bar.offset_right = 380
+	deploy_bar.offset_top = 64
+	deploy_bar.offset_bottom = 136
 	canvas.add_child(deploy_bar)
+	var db_vb := VBoxContainer.new()
+	db_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	deploy_bar.add_child(db_vb)
 	var db_hb := HBoxContainer.new()
 	db_hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	deploy_bar.add_child(db_hb)
+	db_vb.add_child(db_hb)
 	lbl_deploy = Label.new()
 	lbl_deploy.add_theme_color_override("font_color", Color(1.0, 0.9, 0.55))
 	db_hb.add_child(lbl_deploy)
@@ -1513,6 +1616,11 @@ func _build_ui() -> void:
 	btn_go.text = "Lancer la bataille"
 	btn_go.pressed.connect(_launch_combat)
 	db_hb.add_child(btn_go)
+	lbl_scout_intel = Label.new()
+	lbl_scout_intel.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_scout_intel.add_theme_font_size_override("font_size", 11)
+	lbl_scout_intel.add_theme_color_override("font_color", Color(0.82, 0.94, 1.0))
+	db_vb.add_child(lbl_scout_intel)
 
 	# 3. Bannière d'annonces
 	lbl_banner = Label.new()
@@ -1525,11 +1633,11 @@ func _build_ui() -> void:
 	lbl_banner.add_theme_font_size_override("font_size", 16)
 	canvas.add_child(lbl_banner)
 
-	# 4. Bloc Commandant unifié en bas à droite (Portrait médiéval / Stats / Passifs / Postures)
+	# 4. Bloc Commandant unifié en bas à droite (Portrait / Stats / Passifs / Formations / Postures)
 	dock_commander = _make_wood_panel()
 	dock_commander.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	dock_commander.offset_left = -560
-	dock_commander.offset_top = -205
+	dock_commander.offset_left = -590
+	dock_commander.offset_top = -238
 	dock_commander.offset_right = -12
 	dock_commander.offset_bottom = -12
 	canvas.add_child(dock_commander)
@@ -1596,6 +1704,17 @@ func _build_ui() -> void:
 		st_hb.add_child(sb)
 		stance_btns[st_id] = sb
 
+	var fm_hb := HBoxContainer.new()
+	cmd_vb.add_child(fm_hb)
+	for fpair in [["standard", "Standard"], ["shieldwall", "Mur Boucliers"], ["wedge", "Coin Charge"], ["loose", "Éparpillée"]]:
+		var fb := Button.new()
+		fb.text = fpair[1]
+		fb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var fid: String = fpair[0]
+		fb.pressed.connect(func(): _set_selected_formation(fid))
+		fm_hb.add_child(fb)
+		formation_btns[fid] = fb
+
 	# 5. Panneau Intendant (Domaine + Pause/Reprise AoE + Soutiens 2m30)
 	dock_steward = _make_wood_panel()
 	dock_steward.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
@@ -1621,13 +1740,7 @@ func _build_ui() -> void:
 
 	steward_build_btns = HBoxContainer.new()
 	left_vb.add_child(steward_build_btns)
-	for bdef in GameData.DOMAIN_BUILDINGS:
-		var bb := Button.new()
-		bb.text = "%s (%d Or)" % [bdef["name"], bdef["cost"]]
-		bb.tooltip_text = bdef["desc"]
-		var bid: String = bdef["id"]
-		bb.pressed.connect(func(): _buy_domain_building(bid))
-		steward_build_btns.add_child(bb)
+	_rebuild_steward_build_buttons()
 
 	var prod_hdr := HBoxContainer.new()
 	left_vb.add_child(prod_hdr)
@@ -1785,6 +1898,83 @@ func _build_ui() -> void:
 	b_close.pressed.connect(func(): lobby_overlay.visible = false)
 	foot_hb.add_child(b_close)
 
+	# 8. Écran de Sélection du Général (en début de partie)
+	general_overlay = ColorRect.new()
+	general_overlay.color = Color(0.03, 0.02, 0.02, 0.88)
+	general_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	general_overlay.visible = false
+	canvas.add_child(general_overlay)
+
+	var gcenter := CenterContainer.new()
+	gcenter.set_anchors_preset(Control.PRESET_FULL_RECT)
+	general_overlay.add_child(gcenter)
+	var gpanel := _make_wood_panel()
+	gcenter.add_child(gpanel)
+	var gvb := VBoxContainer.new()
+	gvb.add_theme_constant_override("separation", 14)
+	gpanel.add_child(gvb)
+
+	var gtitle := Label.new()
+	gtitle.text = "CHOISISSEZ VOTRE GÉNÉRAL DE CAMPAGNE"
+	gtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	gtitle.add_theme_font_size_override("font_size", 20)
+	gtitle.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+	gvb.add_child(gtitle)
+
+	var gsub := Label.new()
+	gsub.text = "Votre Général détermine vos troupes de départ, les bâtiments du Domaine et vos bonus tactiques."
+	gsub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	gvb.add_child(gsub)
+
+	var gcards := HBoxContainer.new()
+	gcards.add_theme_constant_override("separation", 14)
+	gvb.add_child(gcards)
+	for gid in ["archer_gen", "knight_gen", "mage_gen"]:
+		var gd: Dictionary = GameData.GENERALS[gid]
+		var gc := _make_wood_panel()
+		gc.custom_minimum_size = Vector2(275, 250)
+		var cvb := VBoxContainer.new()
+		cvb.add_theme_constant_override("separation", 8)
+		gc.add_child(cvb)
+
+		var gn := Label.new()
+		gn.text = "%s\n%s" % [gd["name"], gd["title"]]
+		gn.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		gn.add_theme_font_size_override("font_size", 15)
+		gn.add_theme_color_override("font_color", gd["color"])
+		cvb.add_child(gn)
+
+		var gdesc := Label.new()
+		gdesc.text = gd["perks"]
+		gdesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		gdesc.add_theme_font_size_override("font_size", 12)
+		gdesc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		cvb.add_child(gdesc)
+
+		var gbtn := Button.new()
+		gbtn.text = "Choisir %s" % gd["name"]
+		var chosen_id: String = gid
+		gbtn.pressed.connect(func(): _select_general(chosen_id))
+		cvb.add_child(gbtn)
+		gcards.add_child(gc)
+
+func _rebuild_steward_build_buttons() -> void:
+	if steward_build_btns == null:
+		return
+	for ch in steward_build_btns.get_children():
+		ch.queue_free()
+	var gdef: Dictionary = GameData.GENERALS.get(selected_general_id, GameData.GENERALS["knight_gen"])
+	var allowed: Array = gdef.get("allowed_buildings", [])
+	for bdef in GameData.DOMAIN_BUILDINGS:
+		if not allowed.has(bdef["id"]):
+			continue
+		var bb := Button.new()
+		bb.text = "%s (%d Or)" % [bdef["name"], bdef["cost"]]
+		bb.tooltip_text = bdef["desc"]
+		var bid: String = bdef["id"]
+		bb.pressed.connect(func(): _buy_domain_building(bid))
+		steward_build_btns.add_child(bb)
+
 func _on_net_status_changed(msg: String, is_online: bool, is_host: bool) -> void:
 	if lbl_lobby_status:
 		lbl_lobby_status.text = msg
@@ -1929,7 +2119,8 @@ func _toggle_all_production_local() -> void:
 	_refresh_hud()
 
 func _refresh_hud() -> void:
-	lbl_round.text = "VALDORIA 3D  |  Manche %d ∞ (Record : %d)" % [round_num, best_round]
+	var gname: String = GameData.GENERALS.get(selected_general_id, {}).get("name", "Valdoria")
+	lbl_round.text = "%s  |  Manche %d ∞ (Record : %d)" % [gname, round_num, best_round]
 	lbl_gold.text = "Or : %d" % int(gold)
 	var eff_cap := _get_effective_gold_cap()
 	if round_gold_earned >= eff_cap:
@@ -1941,6 +2132,8 @@ func _refresh_hud() -> void:
 	lbl_units.text = "Unités : %d / %d" % [round_units_created, round_unit_cap]
 	lbl_ambiance.text = "Ambiance : " + ("Nuit" if world.ambiance == "night" else "Clair")
 	deploy_bar.visible = phase == "deployment"
+	if lbl_scout_intel:
+		lbl_scout_intel.text = round_scout_text
 
 	# Bloc Commandant + Portrait Médiéval
 	var sel := _get_selected_allies()
@@ -1984,6 +2177,10 @@ func _refresh_hud() -> void:
 		lbl_sel_stats.text = "ATQ %d | Portée %.0fm | Moral %d%% | %s" % [int(_get_eff_damage(lead)), _get_eff_range(lead), int(lead.morale), lead.def["role"]]
 		for k in stance_btns.keys():
 			stance_btns[k].disabled = false
+		for fk in formation_btns.keys():
+			formation_btns[fk].disabled = false
+			var fdef: Dictionary = GameData.FORMATIONS[fk]
+			formation_btns[fk].text = ("[%s]" % fdef["name"]) if lead.formation == fk else fdef["name"]
 		# Passifs de l'unité
 		for ch in passives_box.get_children():
 			ch.queue_free()
@@ -2049,14 +2246,16 @@ func _get_unit_emblem(type_id: String) -> String:
 	match type_id:
 		"infantry": return "🛡"
 		"archer": return "🏹"
+		"assassin": return "🗡"
+		"sniper": return "🎯"
 		"knight": return "♞"
 		"mage": return "✦"
-		"priest": return "✚"
+		"grand_archmage": return "✴"
+		"mana_golem": return "💎"
+		"healer": return "✚"
 		"pikeman": return "⚔"
-		"catapult": return "⚙"
+		"trebuchet": return "⚙"
 		"witcher": return "🐺"
-		"paladin": return "⚜"
-		"arcanist": return "✴"
 		"supply_cart": return "📦"
 		_: return "⚔"
 
@@ -2130,8 +2329,8 @@ func _send_supply_cart_local() -> void:
 	if gold < 55.0:
 		return
 	gold -= 55.0
-	var cart := _spawn_regiment("supply_cart", Vector3(18.0, 0, 38.0), "defend")
-	cart.issue_move(Vector3(44.0, 0, 38.0), world, false)
+	var cart := _spawn_regiment("supply_cart", BattleWorld3D.FRONT_PORTAL_POS + Vector3(2.0, 0.0, 0.0), "defend")
+	cart.issue_move(Vector3(72.0, 0, 56.0), world, false)
 	sfx.play("order")
 	_show_banner("Chariot de Ravitaillement envoyé vers le Front !", 2.4)
 	_refresh_hud()
