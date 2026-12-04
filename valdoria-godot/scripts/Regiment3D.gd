@@ -18,6 +18,7 @@ var def: Dictionary = {}
 var stance: String = "defend" # "attack" | "defend" | "retreat"
 var formation: String = "standard" # "standard" | "shieldwall" | "wedge" | "loose"
 var facing: Vector3 = Vector3(1.0, 0.0, 0.0)
+var hold_fire: bool = false
 var selected: bool = false
 var alive: bool = true
 

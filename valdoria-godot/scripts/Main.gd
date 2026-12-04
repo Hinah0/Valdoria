@@ -34,6 +34,8 @@ var best_round := 1
 var phase := "general_select" # "general_select" | "deployment" | "playing" | "draft" | "defeat"
 var deploy_timer := 30.0
 var paused := false
+var game_speed := 0.72 # Rythme tactique ralenti par défaut (0.5x / 0.72x / 1.0x / 1.5x)
+var btn_speed: Button
 var active_role := "commander" # "commander" | "steward"
 
 var gold := 180.0
@@ -86,10 +88,15 @@ var dock_commander: PanelContainer
 var portrait_panel: PanelContainer
 var portrait_badge: Label
 var portrait_hp_lbl: Label
+var portrait_hp_bar: ProgressBar
+var portrait_pivot: Node3D
+var portrait_model_type := ""
 var lbl_sel_name: Label
 var lbl_sel_stats: Label
-var passives_box: HBoxContainer
+var passives_box: BoxContainer
 var btn_exit_garrison: Button
+var btn_stop_unit: Button
+var btn_hold_fire: Button
 var stance_btns: Dictionary = {}
 var formation_btns: Dictionary = {}
 
@@ -356,36 +363,41 @@ func _process(delta: float) -> void:
 			var valid := _can_place_domain_building(bpos)
 			(build_preview_mesh.material_override as StandardMaterial3D).albedo_color = Color(0.28, 0.92, 0.45, 0.55) if valid else Color(0.95, 0.25, 0.25, 0.55)
 
+	# Rotation douce du Portrait 3D temps réel (façon Broken Arrow)
+	if portrait_pivot and is_instance_valid(portrait_pivot):
+		portrait_pivot.rotation.y += delta * 0.65
+
 	# En multijoueur, seul l'hôte (J1) simule le combat ; l'invité (J2) reçoit l'état synchronisé par RPC
 	if net.is_online and not net.is_host:
 		_refresh_hud()
 		return
 
-	if paused or phase == "draft" or phase == "defeat":
+	if paused or phase == "general_select" or phase == "draft" or phase == "defeat":
 		return
 
+	var sim_delta := delta * game_speed
 	if phase == "deployment":
 		deploy_timer -= delta
 		lbl_deploy.text = "DÉPLOIEMENT (Manche %d) : %ds — Placez vos troupes !" % [round_num, maxi(0, ceili(deploy_timer))]
-		_update_regiment_movement_only(delta)
+		_update_regiment_movement_only(sim_delta)
 		if deploy_timer <= 0.0:
 			_launch_combat()
 		_maybe_broadcast_net_state(delta)
 		return
 
-	# Phase de combat active — Or soumis au Cap d'Or par manche !
-	_add_gold_capped(_get_gold_per_sec() * delta)
+	# Phase de combat active — Rythme tactique (sim_delta) & Or soumis au Cap d'Or par manche !
+	_add_gold_capped(_get_gold_per_sec() * sim_delta)
 	for k in support_cds.keys():
 		if support_cds[k] > 0.0:
-			support_cds[k] = maxf(0.0, support_cds[k] - delta)
+			support_cds[k] = maxf(0.0, support_cds[k] - sim_delta)
 
-	_update_domain_production(delta)
-	_update_enemy_spawns(delta)
-	_update_capture_points(delta)
-	_update_regiments_combat(delta)
-	_update_projectiles(delta)
-	_update_fire_zones(delta)
-	_update_telegraphs_and_pings(delta)
+	_update_domain_production(sim_delta)
+	_update_enemy_spawns(sim_delta)
+	_update_capture_points(sim_delta)
+	_update_regiments_combat(sim_delta)
+	_update_projectiles(sim_delta)
+	_update_fire_zones(sim_delta)
+	_update_telegraphs_and_pings(sim_delta)
 	_check_round_end()
 	_maybe_broadcast_net_state(delta)
 	_refresh_hud()
@@ -649,8 +661,8 @@ func _update_regiments_combat(delta: float) -> void:
 				_refresh_hud()
 				continue
 
-		# Auto-attaque automatique dès qu'un ennemi visible est à portée (sauf posture Repli) !
-		if r.stance == "retreat":
+		# Auto-attaque automatique dès qu'un ennemi visible est à portée (sauf Repli ou Cessez-le-feu) !
+		if r.stance == "retreat" or r.hold_fire:
 			continue
 
 		var search_r := maxf(eff_range + 2.0, float(r.def.get("aggro", 14.0)) if (r.stance == "attack" and r.garrison_tower_id == "") else eff_range + 2.0)
@@ -1555,6 +1567,25 @@ func _build_ui() -> void:
 	btn_multi.pressed.connect(func(): lobby_overlay.visible = not lobby_overlay.visible)
 	top_hb.add_child(btn_multi)
 
+	btn_speed = Button.new()
+	btn_speed.text = "0.7× Tactique"
+	btn_speed.tooltip_text = "Changer la vitesse du combat (0.5× / 0.7× / 1.0× / 1.5×)"
+	btn_speed.pressed.connect(func():
+		if game_speed < 0.6:
+			game_speed = 0.72
+			btn_speed.text = "0.7× Tactique"
+		elif game_speed < 0.9:
+			game_speed = 1.0
+			btn_speed.text = "1.0× Normal"
+		elif game_speed < 1.3:
+			game_speed = 1.5
+			btn_speed.text = "1.5× Rapide"
+		else:
+			game_speed = 0.5
+			btn_speed.text = "0.5× Ralenti"
+	)
+	top_hb.add_child(btn_speed)
+
 	btn_sound_toggle = Button.new()
 	btn_sound_toggle.text = "Son : ON"
 	btn_sound_toggle.pressed.connect(func():
@@ -1633,86 +1664,232 @@ func _build_ui() -> void:
 	lbl_banner.add_theme_font_size_override("font_size", 16)
 	canvas.add_child(lbl_banner)
 
-	# 4. Bloc Commandant unifié en bas à droite (Portrait / Stats / Passifs / Formations / Postures)
-	dock_commander = _make_wood_panel()
+	# 4. Bloc Commandant style BROKEN ARROW MÉDIÉVAL (3 colonnes transparentes + Portrait 3D live + Grille 3×3)
+	dock_commander = PanelContainer.new()
+	var ba_sb := StyleBoxFlat.new()
+	ba_sb.bg_color = Color(0.07, 0.06, 0.05, 0.84)
+	ba_sb.border_color = Color(0.78, 0.62, 0.28, 0.92)
+	ba_sb.border_width_top = 2
+	ba_sb.border_width_left = 1
+	ba_sb.border_width_right = 1
+	ba_sb.border_width_bottom = 1
+	ba_sb.set_corner_radius_all(4)
+	ba_sb.set_content_margin_all(10)
+	dock_commander.add_theme_stylebox_override("panel", ba_sb)
 	dock_commander.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	dock_commander.offset_left = -590
-	dock_commander.offset_top = -238
+	dock_commander.offset_left = -690
+	dock_commander.offset_top = -222
 	dock_commander.offset_right = -12
 	dock_commander.offset_bottom = -12
 	canvas.add_child(dock_commander)
 
 	var cmd_hb := HBoxContainer.new()
-	cmd_hb.add_theme_constant_override("separation", 12)
+	cmd_hb.add_theme_constant_override("separation", 10)
 	dock_commander.add_child(cmd_hb)
 
-	portrait_panel = _make_wood_panel("crest")
-	portrait_panel.custom_minimum_size = Vector2(104, 150)
-	cmd_hb.add_child(portrait_panel)
-	var port_vb := VBoxContainer.new()
-	port_vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	portrait_panel.add_child(port_vb)
+	# --- COLONNE 1 (GAUCHE) : ARMEMENT, STATS & PASSIFS ---
+	var col_left := VBoxContainer.new()
+	col_left.custom_minimum_size = Vector2(215, 0)
+	col_left.add_theme_constant_override("separation", 5)
+	cmd_hb.add_child(col_left)
 
-	portrait_badge = Label.new()
-	portrait_badge.text = "VALDORIA"
-	portrait_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	portrait_badge.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	portrait_badge.add_theme_font_size_override("font_size", 13)
-	portrait_badge.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
-	port_vb.add_child(portrait_badge)
+	var arm_hdr := Label.new()
+	arm_hdr.text = "ARMEMENT & PASSIFS"
+	arm_hdr.add_theme_font_size_override("font_size", 11)
+	arm_hdr.add_theme_color_override("font_color", Color(0.86, 0.74, 0.42))
+	col_left.add_child(arm_hdr)
+
+	lbl_sel_stats = Label.new()
+	lbl_sel_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_sel_stats.add_theme_font_size_override("font_size", 11)
+	lbl_sel_stats.add_theme_color_override("font_color", Color(0.92, 0.90, 0.84))
+	col_left.add_child(lbl_sel_stats)
+
+	passives_box = VBoxContainer.new()
+	passives_box.add_theme_constant_override("separation", 4)
+	passives_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col_left.add_child(passives_box)
+
+	var div1 := ColorRect.new()
+	div1.color = Color(0.75, 0.60, 0.28, 0.55)
+	div1.custom_minimum_size = Vector2(1, 0)
+	cmd_hb.add_child(div1)
+
+	# --- COLONNE 2 (CENTRE) : JAUGE PV/MORAL + PORTRAIT 3D LIVE + NOM & EFFECTIF ---
+	var col_mid := VBoxContainer.new()
+	col_mid.custom_minimum_size = Vector2(195, 0)
+	col_mid.alignment = BoxContainer.ALIGNMENT_CENTER
+	col_mid.add_theme_constant_override("separation", 4)
+	cmd_hb.add_child(col_mid)
+
+	var bar_hb := HBoxContainer.new()
+	bar_hb.add_theme_constant_override("separation", 6)
+	col_mid.add_child(bar_hb)
+
+	portrait_hp_bar = ProgressBar.new()
+	portrait_hp_bar.custom_minimum_size = Vector2(96, 10)
+	portrait_hp_bar.show_percentage = false
+	portrait_hp_bar.value = 100.0
+	var hp_bg := StyleBoxFlat.new()
+	hp_bg.bg_color = Color(0.15, 0.14, 0.12, 0.9)
+	var hp_fill := StyleBoxFlat.new()
+	hp_fill.bg_color = Color(0.26, 0.86, 0.42)
+	portrait_hp_bar.add_theme_stylebox_override("background", hp_bg)
+	portrait_hp_bar.add_theme_stylebox_override("fill", hp_fill)
+	bar_hb.add_child(portrait_hp_bar)
 
 	portrait_hp_lbl = Label.new()
 	portrait_hp_lbl.text = "—"
-	portrait_hp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	portrait_hp_lbl.add_theme_font_size_override("font_size", 11)
-	portrait_hp_lbl.add_theme_color_override("font_color", Color(0.75, 0.95, 0.72))
-	port_vb.add_child(portrait_hp_lbl)
+	portrait_hp_lbl.add_theme_font_size_override("font_size", 10)
+	portrait_hp_lbl.add_theme_color_override("font_color", Color(0.85, 0.95, 0.82))
+	bar_hb.add_child(portrait_hp_lbl)
 
-	var cmd_vb := VBoxContainer.new()
-	cmd_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cmd_hb.add_child(cmd_vb)
+	# Portrait 3D temps réel dans un SubViewport isolé (comme Broken Arrow !)
+	var vp_box := SubViewportContainer.new()
+	vp_box.custom_minimum_size = Vector2(150, 126)
+	vp_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	vp_box.stretch = true
+	col_mid.add_child(vp_box)
+
+	var sub_vp := SubViewport.new()
+	sub_vp.own_world_3d = true
+	sub_vp.transparent_bg = true
+	sub_vp.size = Vector2i(150, 126)
+	sub_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	vp_box.add_child(sub_vp)
+
+	var p_cam := Camera3D.new()
+	p_cam.fov = 36.0
+	sub_vp.add_child(p_cam)
+	p_cam.look_at_from_position(Vector3(0.0, 1.35, 3.1), Vector3(0.0, 0.95, 0.0), Vector3.UP)
+
+	var p_light := DirectionalLight3D.new()
+	p_light.rotation_degrees = Vector3(-35.0, 35.0, 0.0)
+	p_light.light_energy = 1.65
+	p_light.light_color = Color(1.0, 0.95, 0.86)
+	sub_vp.add_child(p_light)
+
+	var p_rim := DirectionalLight3D.new()
+	p_rim.rotation_degrees = Vector3(-15.0, -140.0, 0.0)
+	p_rim.light_energy = 0.75
+	p_rim.light_color = Color(0.55, 0.78, 1.0)
+	sub_vp.add_child(p_rim)
+
+	portrait_pivot = Node3D.new()
+	sub_vp.add_child(portrait_pivot)
+
 	lbl_sel_name = Label.new()
-	lbl_sel_name.add_theme_font_size_override("font_size", 15)
-	lbl_sel_name.add_theme_color_override("font_color", Color(1.0, 0.88, 0.50))
-	cmd_vb.add_child(lbl_sel_name)
+	lbl_sel_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_sel_name.add_theme_font_size_override("font_size", 13)
+	lbl_sel_name.add_theme_color_override("font_color", Color(1.0, 0.90, 0.52))
+	col_mid.add_child(lbl_sel_name)
 
-	lbl_sel_stats = Label.new()
-	lbl_sel_stats.add_theme_font_size_override("font_size", 12)
-	cmd_vb.add_child(lbl_sel_stats)
+	portrait_badge = Label.new()
+	portrait_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	portrait_badge.add_theme_font_size_override("font_size", 10)
+	portrait_badge.add_theme_color_override("font_color", Color(0.75, 0.85, 0.95))
+	col_mid.add_child(portrait_badge)
 
-	passives_box = HBoxContainer.new()
-	cmd_vb.add_child(passives_box)
+	var div2 := ColorRect.new()
+	div2.color = Color(0.75, 0.60, 0.28, 0.55)
+	div2.custom_minimum_size = Vector2(1, 0)
+	cmd_hb.add_child(div2)
+
+	# --- COLONNE 3 (DROITE) : GRILLE 3×3 D'ACTIONS TACTIQUES (FAÇON BROKEN ARROW) ---
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	cmd_hb.add_child(grid)
+
+	# Ligne 1 : Attaque | Stop | Cessez-le-feu (Embuscade)
+	var b_atk := Button.new()
+	b_atk.text = "⚔ Attaque"
+	b_atk.tooltip_text = "Posture Attaque [1] : +15% Dégâts, poursuit l'ennemi"
+	b_atk.custom_minimum_size = Vector2(74, 48)
+	b_atk.pressed.connect(func(): _set_selected_stance("attack"))
+	grid.add_child(b_atk)
+	stance_btns["attack"] = b_atk
+
+	btn_stop_unit = Button.new()
+	btn_stop_unit.text = "✋ Stop"
+	btn_stop_unit.tooltip_text = "Arrêter immédiatement les régiments sélectionnés"
+	btn_stop_unit.custom_minimum_size = Vector2(74, 48)
+	btn_stop_unit.pressed.connect(func():
+		for r in _get_selected_allies():
+			r.waypoints.clear()
+			r.target_reg = null
+			r.pending_garrison_tower_id = ""
+		sfx.play("select")
+	)
+	grid.add_child(btn_stop_unit)
+
+	btn_hold_fire = Button.new()
+	btn_hold_fire.text = "🎯 Feu ON"
+	btn_hold_fire.tooltip_text = "Cessez-le-feu : empêche de tirer pour rester FURTIF en embuscade !"
+	btn_hold_fire.custom_minimum_size = Vector2(74, 48)
+	btn_hold_fire.pressed.connect(func():
+		var sel := _get_selected_allies()
+		if sel.is_empty():
+			return
+		var next_hf := not sel[0].hold_fire
+		for r in sel:
+			r.hold_fire = next_hf
+		sfx.play("select")
+		_refresh_hud()
+	)
+	grid.add_child(btn_hold_fire)
+
+	# Ligne 2 : Défense | Repli | Sortir Garnison
+	var b_def := Button.new()
+	b_def.text = "🛡 Défense"
+	b_def.tooltip_text = "Posture Défense [2] : +30% Armure, tient sa position"
+	b_def.custom_minimum_size = Vector2(74, 48)
+	b_def.pressed.connect(func(): _set_selected_stance("defend"))
+	grid.add_child(b_def)
+	stance_btns["defend"] = b_def
+
+	var b_ret := Button.new()
+	b_ret.text = "🏃 Repli"
+	b_ret.tooltip_text = "Posture Repli [3] : +28% Vitesse, rompt le combat"
+	b_ret.custom_minimum_size = Vector2(74, 48)
+	b_ret.pressed.connect(func(): _set_selected_stance("retreat"))
+	grid.add_child(b_ret)
+	stance_btns["retreat"] = b_ret
 
 	btn_exit_garrison = Button.new()
-	btn_exit_garrison.text = "Sortir de la garnison"
-	btn_exit_garrison.visible = false
+	btn_exit_garrison.text = "🏰 Sortir"
+	btn_exit_garrison.tooltip_text = "Faire sortir le régiment de la tour de garnison"
+	btn_exit_garrison.custom_minimum_size = Vector2(74, 48)
+	btn_exit_garrison.disabled = true
 	btn_exit_garrison.pressed.connect(func():
 		for r in _get_selected_allies():
 			r.exit_garrison(world)
 		_refresh_hud()
 	)
-	cmd_vb.add_child(btn_exit_garrison)
+	grid.add_child(btn_exit_garrison)
 
-	var st_hb := HBoxContainer.new()
-	cmd_vb.add_child(st_hb)
-	for pair in [["attack", "Attaque [1]"], ["defend", "Défense [2]"], ["retreat", "Repli [3]"]]:
-		var sb := Button.new()
-		sb.text = pair[1]
-		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var st_id: String = pair[0]
-		sb.pressed.connect(func(): _set_selected_stance(st_id))
-		st_hb.add_child(sb)
-		stance_btns[st_id] = sb
-
-	var fm_hb := HBoxContainer.new()
-	cmd_vb.add_child(fm_hb)
-	for fpair in [["standard", "Standard"], ["shieldwall", "Mur Boucliers"], ["wedge", "Coin Charge"], ["loose", "Éparpillée"]]:
+	# Ligne 3 : Formations (Mur Boucliers | Coin Charge | Éparpillée)
+	for fpair in [
+		["shieldwall", "▬ Bouclier", "Mur de Boucliers : +24% Armure, immunisé flancs, plus lent"],
+		["wedge", "▲ Coin", "Coin de Charge : +22% Vitesse & +25% Dégâts, idéal flancs"],
+		["loose", "⁘ Épars", "Formation Éparpillée : -55% dégâts de zone (Mages/Trébuchets)"],
+	]:
 		var fb := Button.new()
 		fb.text = fpair[1]
-		fb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fb.tooltip_text = fpair[2]
+		fb.custom_minimum_size = Vector2(74, 48)
 		var fid: String = fpair[0]
-		fb.pressed.connect(func(): _set_selected_formation(fid))
-		fm_hb.add_child(fb)
+		fb.pressed.connect(func():
+			var sel := _get_selected_allies()
+			if not sel.is_empty() and sel[0].formation == fid:
+				_set_selected_formation("standard")
+			else:
+				_set_selected_formation(fid)
+		)
+		grid.add_child(fb)
 		formation_btns[fid] = fb
 
 	# 5. Panneau Intendant (Domaine + Pause/Reprise AoE + Soutiens 2m30)
@@ -2118,6 +2295,26 @@ func _toggle_all_production_local() -> void:
 	sfx.play("order")
 	_refresh_hud()
 
+func _update_portrait_3d(type_id: String) -> void:
+	if portrait_pivot == null or type_id == portrait_model_type:
+		return
+	portrait_model_type = type_id
+	for ch in portrait_pivot.get_children():
+		ch.queue_free()
+	if type_id == "" or not GameData.UNITS.has(type_id):
+		return
+	var udef: Dictionary = GameData.UNITS[type_id]
+	var mpath: String = udef.get("model", "")
+	if mpath == "" or not ResourceLoader.exists(mpath):
+		return
+	var packed := load(mpath) as PackedScene
+	if packed == null:
+		return
+	var inst := packed.instantiate() as Node3D
+	if inst:
+		inst.scale = Vector3.ONE * 0.92
+		portrait_pivot.add_child(inst)
+
 func _refresh_hud() -> void:
 	var gname: String = GameData.GENERALS.get(selected_general_id, {}).get("name", "Valdoria")
 	lbl_round.text = "%s  |  Manche %d ∞ (Record : %d)" % [gname, round_num, best_round]
@@ -2135,52 +2332,72 @@ func _refresh_hud() -> void:
 	if lbl_scout_intel:
 		lbl_scout_intel.text = round_scout_text
 
-	# Bloc Commandant + Portrait Médiéval
+	# Bloc Commandant style Broken Arrow Médiéval (3 colonnes + Portrait 3D temps réel)
 	var sel := _get_selected_allies()
 	if inspected_enemy and inspected_enemy.alive:
 		var st := inspected_enemy.get_stats()
-		portrait_badge.text = "⚔ ENNEMI\n%s" % inspected_enemy.def["name"]
+		_update_portrait_3d(inspected_enemy.type_id)
+		portrait_hp_bar.value = 100.0 * float(st["hp"]) / maxf(1.0, float(st["max_hp"]))
+		portrait_hp_lbl.text = "%d/%d PV" % [int(st["hp"]), int(st["max_hp"])]
+		lbl_sel_name.text = "%s  x%d" % [inspected_enemy.def["name"], st["alive_count"]]
+		portrait_badge.text = "ENNEMI — Inspection"
 		portrait_badge.add_theme_color_override("font_color", Color(1.0, 0.42, 0.38))
-		portrait_hp_lbl.text = "%d / %d PV" % [int(st["hp"]), int(st["max_hp"])]
-		lbl_sel_name.text = "[ENNEMI] %s (%d/%d)" % [inspected_enemy.def["name"], st["alive_count"], st["max_count"]]
-		lbl_sel_stats.text = inspected_enemy.def["role"] + " (Inspection seule)"
-		btn_exit_garrison.visible = false
+		lbl_sel_stats.text = "ATQ %d  |  Portée %.0fm\n%s" % [int(_get_eff_damage(inspected_enemy)), _get_eff_range(inspected_enemy), inspected_enemy.def["role"]]
+		btn_exit_garrison.disabled = true
+		btn_stop_unit.disabled = true
+		btn_hold_fire.disabled = true
 		for ch in passives_box.get_children():
 			ch.queue_free()
 		for k in stance_btns.keys():
 			stance_btns[k].disabled = true
+		for fk in formation_btns.keys():
+			formation_btns[fk].disabled = true
 	elif sel.is_empty():
-		portrait_badge.text = "⚜\nVALDORIA"
-		portrait_badge.add_theme_color_override("font_color", Color(0.95, 0.82, 0.48))
-		portrait_hp_lbl.text = "Prêt au combat"
-		lbl_sel_name.text = "Aucune unité sélectionnée"
-		lbl_sel_stats.text = "Clic gauche : sélectionner | Clic droit : déplacer / garnison | Shift : file | Clic droit glissé : 3D"
-		btn_exit_garrison.visible = false
+		_update_portrait_3d("")
+		portrait_hp_bar.value = 0.0
+		portrait_hp_lbl.text = "—"
+		lbl_sel_name.text = "Aucune unité"
+		portrait_badge.text = "Cliquez sur un régiment"
+		portrait_badge.add_theme_color_override("font_color", Color(0.85, 0.78, 0.58))
+		lbl_sel_stats.text = "Clic gauche : sélectionner\nClic droit : déplacer / garnison\nShift+Clic droit : file A → B"
+		btn_exit_garrison.disabled = true
+		btn_stop_unit.disabled = true
+		btn_hold_fire.disabled = true
 		for ch in passives_box.get_children():
 			ch.queue_free()
 		for k in stance_btns.keys():
 			stance_btns[k].disabled = true
+		for fk in formation_btns.keys():
+			formation_btns[fk].disabled = true
 	else:
 		var lead := sel[0]
 		var st := lead.get_stats()
-		var emblem := _get_unit_emblem(lead.type_id)
-		portrait_badge.text = "%s\n%s" % [emblem, lead.def["name"]]
-		portrait_badge.add_theme_color_override("font_color", Color(lead.def.get("color", Color(1.0, 0.88, 0.50))).lightened(0.28))
-		portrait_hp_lbl.text = "%d / %d PV\n(%d/%d)" % [int(st["hp"]), int(st["max_hp"]), st["alive_count"], st["max_count"]]
-		var tag := " | REMPART" if lead.cohesion_bonus else ""
-		if lead.is_stealthed:
-			tag += " | FURTIF"
-		if lead.garrison_tower_id != "":
-			tag += " | GARNISON"
-		lbl_sel_name.text = "%s%s" % [lead.def["name"], tag]
-		btn_exit_garrison.visible = lead.garrison_tower_id != ""
-		lbl_sel_stats.text = "ATQ %d | Portée %.0fm | Moral %d%% | %s" % [int(_get_eff_damage(lead)), _get_eff_range(lead), int(lead.morale), lead.def["role"]]
+		_update_portrait_3d(lead.type_id)
+		portrait_hp_bar.value = 100.0 * float(st["hp"]) / maxf(1.0, float(st["max_hp"]))
+		portrait_hp_lbl.text = "%d/%d • %d%%" % [int(st["hp"]), int(st["max_hp"]), int(lead.morale)]
+		lbl_sel_name.text = "%s  x%d" % [lead.def["name"], st["alive_count"]]
+		var tags: Array[String] = []
+		if lead.cohesion_bonus: tags.append("REMPART")
+		if lead.is_stealthed: tags.append("FURTIF")
+		if lead.hold_fire: tags.append("FEU OFF")
+		if lead.garrison_tower_id != "": tags.append("GARNISON")
+		portrait_badge.text = " • ".join(tags) if not tags.is_empty() else GameData.FORMATIONS[lead.formation]["name"]
+		portrait_badge.add_theme_color_override("font_color", Color(0.75, 0.92, 1.0))
+		lbl_sel_stats.text = "ATQ %d  |  Portée %.0fm  |  Armure %d%%\n%s" % [
+			int(_get_eff_damage(lead)), _get_eff_range(lead), int(float(lead.def.get("armor", 0.1)) * 100.0), lead.def["role"]
+		]
+		btn_exit_garrison.disabled = lead.garrison_tower_id == ""
+		btn_stop_unit.disabled = false
+		btn_hold_fire.disabled = false
+		btn_hold_fire.text = "🚫 Feu OFF" if lead.hold_fire else "🎯 Feu ON"
 		for k in stance_btns.keys():
 			stance_btns[k].disabled = false
+			var base_t := "⚔ Attaque" if k == "attack" else ("🛡 Défense" if k == "defend" else "🏃 Repli")
+			stance_btns[k].text = ("[%s]" % base_t) if lead.stance == k else base_t
 		for fk in formation_btns.keys():
 			formation_btns[fk].disabled = false
-			var fdef: Dictionary = GameData.FORMATIONS[fk]
-			formation_btns[fk].text = ("[%s]" % fdef["name"]) if lead.formation == fk else fdef["name"]
+			var short_t := "▬ Bouclier" if fk == "shieldwall" else ("▲ Coin" if fk == "wedge" else "⁘ Épars")
+			formation_btns[fk].text = ("[%s]" % short_t) if lead.formation == fk else short_t
 		# Passifs de l'unité
 		for ch in passives_box.get_children():
 			ch.queue_free()
