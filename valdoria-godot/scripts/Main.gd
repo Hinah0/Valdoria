@@ -1274,25 +1274,97 @@ func _show_banner(txt: String, dur: float = 3.0) -> void:
 	lbl_banner.visible = true
 	banner_timer = dur
 
-# --- CONSTRUCTION DU HUD MÉDIÉVAL GODOT 4 ---
-func _make_wood_panel(use_plaque: bool = false) -> PanelContainer:
+# --- CONSTRUCTION DU HUD MÉDIÉVAL GODOT 4 (DarkAgesUI + Cinzel Decorative) ---
+func _build_medieval_theme() -> Theme:
+	var th := Theme.new()
+	var font_reg: Font = null
+	var font_bold: Font = null
+	if ResourceLoader.exists("res://assets/fonts/CinzelDecorative-Regular.ttf"):
+		font_reg = load("res://assets/fonts/CinzelDecorative-Regular.ttf") as Font
+	if ResourceLoader.exists("res://assets/fonts/CinzelDecorative-Bold.ttf"):
+		font_bold = load("res://assets/fonts/CinzelDecorative-Bold.ttf") as Font
+	if font_reg:
+		th.default_font = font_reg
+		th.default_font_size = 13
+	if font_bold:
+		th.set_font("font", "Button", font_bold)
+		th.set_font_size("font_size", "Button", 12)
+
+	th.set_color("font_color", "Label", Color(0.95, 0.90, 0.78))
+	th.set_color("font_color", "Button", Color(0.96, 0.89, 0.72))
+	th.set_color("font_hover_color", "Button", Color(1.0, 0.94, 0.62))
+	th.set_color("font_pressed_color", "Button", Color(1.0, 0.96, 0.78))
+	th.set_color("font_disabled_color", "Button", Color(0.52, 0.48, 0.44))
+
+	if ResourceLoader.exists("res://assets/ui/darkages/btn_dark.png"):
+		var t_norm := load("res://assets/ui/darkages/btn_dark.png") as Texture2D
+		if t_norm:
+			var sb_n := StyleBoxTexture.new()
+			sb_n.texture = t_norm
+			sb_n.texture_margin_left = 12.0; sb_n.texture_margin_right = 12.0
+			sb_n.texture_margin_top = 5.0; sb_n.texture_margin_bottom = 5.0
+			sb_n.content_margin_left = 10.0; sb_n.content_margin_right = 10.0
+			sb_n.content_margin_top = 5.0; sb_n.content_margin_bottom = 5.0
+			th.set_stylebox("normal", "Button", sb_n)
+			var sb_dis := sb_n.duplicate() as StyleBoxTexture
+			sb_dis.modulate_color = Color(0.55, 0.55, 0.55, 0.75)
+			th.set_stylebox("disabled", "Button", sb_dis)
+	if ResourceLoader.exists("res://assets/ui/darkages/btn_dark_hover.png"):
+		var t_hov := load("res://assets/ui/darkages/btn_dark_hover.png") as Texture2D
+		if t_hov:
+			var sb_h := StyleBoxTexture.new()
+			sb_h.texture = t_hov
+			sb_h.texture_margin_left = 12.0; sb_h.texture_margin_right = 12.0
+			sb_h.texture_margin_top = 5.0; sb_h.texture_margin_bottom = 5.0
+			sb_h.content_margin_left = 10.0; sb_h.content_margin_right = 10.0
+			sb_h.content_margin_top = 5.0; sb_h.content_margin_bottom = 5.0
+			th.set_stylebox("hover", "Button", sb_h)
+	if ResourceLoader.exists("res://assets/ui/darkages/btn_royal_gold.png"):
+		var t_prs := load("res://assets/ui/darkages/btn_royal_gold.png") as Texture2D
+		if t_prs:
+			var sb_p := StyleBoxTexture.new()
+			sb_p.texture = t_prs
+			sb_p.texture_margin_left = 14.0; sb_p.texture_margin_right = 14.0
+			sb_p.texture_margin_top = 8.0; sb_p.texture_margin_bottom = 6.0
+			sb_p.content_margin_left = 10.0; sb_p.content_margin_right = 10.0
+			sb_p.content_margin_top = 5.0; sb_p.content_margin_bottom = 5.0
+			th.set_stylebox("pressed", "Button", sb_p)
+			th.set_stylebox("focus", "Button", sb_p)
+	return th
+
+func _make_wood_panel(style_kind: String = "dark_gold") -> PanelContainer:
 	var p := PanelContainer.new()
-	var tex_path := "res://assets/ui/wood_plaque_md.png" if use_plaque else "res://assets/ui/frame_wood_gold.png"
+	var tex_path := "res://assets/ui/darkages/panel_dark_gold.png"
+	var m := 20.0
+	var pad_h := 14.0
+	var pad_v := 10.0
+	var mod := Color(1.0, 1.0, 1.0, 0.96)
+	if style_kind == "royal":
+		tex_path = "res://assets/ui/darkages/btn_royal_gold.png"
+		m = 14.0
+		pad_v = 8.0
+	elif style_kind == "crest":
+		tex_path = "res://assets/ui/darkages/portrait_crest.png"
+		m = 9.0
+		pad_h = 8.0
+		pad_v = 10.0
+	elif style_kind == "parchment":
+		tex_path = "res://assets/ui/darkages/panel_parchment.png"
+		m = 16.0
 	if ResourceLoader.exists(tex_path):
 		var tex := load(tex_path) as Texture2D
 		if tex:
 			var sbt := StyleBoxTexture.new()
 			sbt.texture = tex
-			var m := 10.0 if use_plaque else 14.0
 			sbt.texture_margin_left = m
 			sbt.texture_margin_right = m
 			sbt.texture_margin_top = m
 			sbt.texture_margin_bottom = m
-			sbt.content_margin_left = 12.0
-			sbt.content_margin_right = 12.0
-			sbt.content_margin_top = 8.0
-			sbt.content_margin_bottom = 8.0
-			sbt.modulate_color = Color(0.55, 0.45, 0.36, 0.96) if not use_plaque else Color(0.72, 0.60, 0.48, 0.96)
+			sbt.content_margin_left = pad_h
+			sbt.content_margin_right = pad_h
+			sbt.content_margin_top = pad_v
+			sbt.content_margin_bottom = pad_v
+			sbt.modulate_color = mod
 			p.add_theme_stylebox_override("panel", sbt)
 			return p
 	var sb := StyleBoxFlat.new()
@@ -1305,12 +1377,18 @@ func _make_wood_panel(use_plaque: bool = false) -> PanelContainer:
 	return p
 
 func _build_ui() -> void:
-	var canvas := CanvasLayer.new()
-	add_child(canvas)
+	var canvas_layer := CanvasLayer.new()
+	add_child(canvas_layer)
 
 	overlay_2d = Overlay2D.new()
 	overlay_2d.main_ref = self
-	canvas.add_child(overlay_2d)
+	canvas_layer.add_child(overlay_2d)
+
+	var canvas := Control.new()
+	canvas.set_anchors_preset(Control.PRESET_FULL_RECT)
+	canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas.theme = _build_medieval_theme()
+	canvas_layer.add_child(canvas)
 
 	# 1. Barre supérieure épurée
 	var top_bar := _make_wood_panel()
@@ -1418,7 +1496,7 @@ func _build_ui() -> void:
 	sm_vb.add_child(b_reset)
 
 	# 2. Barre de Phase de Déploiement (30s)
-	deploy_bar = _make_wood_panel(true)
+	deploy_bar = _make_wood_panel("royal")
 	deploy_bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	deploy_bar.offset_left = -310
 	deploy_bar.offset_right = 310
@@ -1460,7 +1538,7 @@ func _build_ui() -> void:
 	cmd_hb.add_theme_constant_override("separation", 12)
 	dock_commander.add_child(cmd_hb)
 
-	portrait_panel = _make_wood_panel(true)
+	portrait_panel = _make_wood_panel("crest")
 	portrait_panel.custom_minimum_size = Vector2(104, 150)
 	cmd_hb.add_child(portrait_panel)
 	var port_vb := VBoxContainer.new()

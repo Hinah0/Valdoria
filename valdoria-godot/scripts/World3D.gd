@@ -83,7 +83,16 @@ func _build_domaine_and_portals() -> void:
 	base.mesh = bmesh
 	base.position = Vector3(DOMAINE_CENTER.x, -1.1, DOMAINE_CENTER.z)
 	var gmat := StandardMaterial3D.new()
-	gmat.albedo_color = Color(0.27, 0.52, 0.21)
+	if ResourceLoader.exists("res://assets/ui/grass_seamless.png"):
+		var gtex := load("res://assets/ui/grass_seamless.png") as Texture2D
+		if gtex:
+			gmat.albedo_texture = gtex
+			gmat.uv1_scale = Vector3(10.0, 10.0, 1.0)
+			gmat.albedo_color = Color(0.62, 0.78, 0.56)
+		else:
+			gmat.albedo_color = Color(0.27, 0.52, 0.21)
+	else:
+		gmat.albedo_color = Color(0.27, 0.52, 0.21)
 	gmat.roughness = 0.9
 	base.material_override = gmat
 	props_root.add_child(base)
